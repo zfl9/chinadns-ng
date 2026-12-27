@@ -1,5 +1,7 @@
 ## 简介
 
+> 正在迁移至 [zig-co](https://github.com/zfl9/zig-co) 0.15.2，[dev](https://github.com/zfl9/chinadns-ng/tree/dev) 分支可查看进度
+
 [ChinaDNS](https://github.com/shadowsocks/ChinaDNS) 的个人重构版本，功能简述：
 
 - 基于 epoll、netlink(ipset/nftset) 实现，性能更强。
