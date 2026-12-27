@@ -3,7 +3,6 @@ const build_opts = @import("build_opts");
 const g = @import("g.zig");
 const c = @import("c.zig");
 const cc = @import("cc.zig");
-const co = @import("co.zig");
 const opt = @import("opt.zig");
 const net = @import("net.zig");
 const dns = @import("dns.zig");
@@ -77,11 +76,11 @@ fn init(
         proto.to_str(),
         // host@
         host,
-        cc.b2v(host.len > 0, "@", ""),
+        if (host.len > 0) "@" else "",
         // ip
         ip,
         // #port
-        cc.b2v(proto.is_std_port(port), "", cc.snprintf(&portbuf, "#%u", .{cc.to_uint(port)})),
+        if (proto.is_std_port(port)) "" else cc.snprintf(&portbuf, "#%u", .{cc.to_uint(port)}),
     });
     const dupe_url = (g.allocator.dupeZ(u8, cc.strslice_c(url)) catch unreachable).ptr;
 
@@ -108,13 +107,13 @@ fn deinit(self: *const Upstream) void {
 
 // ======================================================
 
-/// [nosuspend] send query to upstream
+/// [non-suspending] send query to upstream
 fn send(self: *Upstream, qmsg: *RcMsg) void {
-    nosuspend switch (self.proto) {
+    switch (self.proto) {
         .udpi, .udp => if (self.udp_session()) |s| s.send_query(qmsg),
         .tcpi, .tcp, .tls => if (self.tcp_session()) |s| s.send_query(qmsg),
         else => unreachable,
-    };
+    }
 }
 
 fn udp_session(self: *Upstream) ?*UDP {
@@ -172,17 +171,17 @@ const SessionNode = struct {
     node: Node = undefined, // _session_list node
 
     pub fn from(node: *Node) *SessionNode {
-        return @fieldParentPtr(SessionNode, "node", node);
+        return @fieldParentPtr("node", node);
     }
 
     pub fn udp(self: *SessionNode) *UDP {
         assert(self.type == .udp);
-        return @fieldParentPtr(UDP, "session_node", self);
+        return @fieldParentPtr("session_node", self);
     }
 
     pub fn tcp(self: *SessionNode) *TCP {
         assert(self.type == .tcp);
-        return @fieldParentPtr(TCP, "session_node", self);
+        return @fieldParentPtr("session_node", self);
     }
 
     pub fn on_work(self: *SessionNode, from_idle_state: bool) void {
@@ -234,7 +233,7 @@ const UDP = struct {
         if (self.upstream.session_eql(self))
             self.upstream.session = null;
 
-        self.fdobj.cancel();
+        self.fdobj.abort();
         self.fdobj.free();
 
         self.query_list.clearAndFree(g.allocator);
@@ -247,14 +246,14 @@ const UDP = struct {
         return self.query_time + cc.to_u64(g.upstream_timeout) * 1000;
     }
 
-    /// [nosuspend]
+    /// [non-suspending]
     pub fn send_query(self: *UDP, qmsg: *RcMsg) void {
         if (self.is_retire()) {
             const new_session = new(self.upstream);
             self.upstream.session = new_session;
 
             if (new_session) |s|
-                nosuspend s.send_query(qmsg);
+                s.send_query(qmsg);
 
             if (self.is_idle())
                 self.free();
@@ -299,7 +298,7 @@ const UDP = struct {
 
         // start recv coroutine, must be at the end
         if (self.query_count == 1)
-            co.start(reply_receiver, .{self}); // may call self.free()
+            _ = @spawn(g.allocator, reply_receiver, .{self}) catch unreachable; // may call self.free()
     }
 
     /// no outstanding queries
@@ -323,9 +322,7 @@ const UDP = struct {
         return false;
     }
 
-    fn reply_receiver(self: *UDP) void {
-        defer co.terminate(@frame(), @frameSize(reply_receiver));
-
+    zfn reply_receiver(self: *UDP) void {
         defer self.free();
 
         var free_rmsg: ?*RcMsg = null;
@@ -342,7 +339,8 @@ const UDP = struct {
                     rmsg.unref();
             }
 
-            const len = g.evloop.read_udp(self.fdobj, rmsg.buf(), null) orelse return self.on_error("recv");
+            const res = zcall g.evloop.read_udp(self.fdobj, rmsg.buf(), null);
+            const len = res orelse return self.on_error("recv");
             rmsg.len = cc.to_u16(len);
 
             const prev_idle = self.is_idle();
@@ -354,7 +352,7 @@ const UDP = struct {
             }
 
             // will modify the msg.id
-            nosuspend server.on_reply(rmsg, self.upstream);
+            server.on_reply(rmsg, self.upstream);
 
             // all queries completed
             if (self.is_idle()) {
@@ -368,7 +366,7 @@ const UDP = struct {
     }
 
     fn on_error(self: *const UDP, op: cc.ConstStr) void {
-        if (!self.fdobj.canceled)
+        if (!self.fdobj.aborted)
             log.warn(@src(), "%s(%s) failed: (%d) %m", .{ op, self.upstream.url, cc.errno() });
     }
 };
@@ -457,22 +455,19 @@ const TCP = struct {
     const MsgQueue = struct {
         head: ?*Msg = null,
         tail: ?*Msg = null,
-        waiter: ?anyframe = null,
+        waiter: ?*@Task() = null,
+        waiter_msg: ?*RcMsg = null,
 
         const Msg = struct {
             msg: *RcMsg,
             next: *Msg,
         };
 
-        fn co_data() *?*RcMsg {
-            return co.data(?*RcMsg);
-        }
-
         fn do_push(self: *MsgQueue, msg: *RcMsg, pos: enum { front, back }) void {
             if (self.waiter) |waiter| {
                 assert(self.is_empty());
-                co_data().* = msg;
-                co.do_resume(waiter);
+                self.waiter_msg = msg;
+                @resume(waiter, {});
                 return;
             }
 
@@ -506,7 +501,7 @@ const TCP = struct {
         }
 
         /// `null`: cancel wait
-        pub fn pop(self: *MsgQueue, comptime suspending: bool) ?*RcMsg {
+        fn pop_nowait(self: *MsgQueue) ?*RcMsg {
             if (self.head) |node| {
                 defer g.allocator.destroy(node);
                 if (node == self.tail) {
@@ -518,20 +513,25 @@ const TCP = struct {
                 }
                 return node.msg;
             } else {
-                if (!suspending)
-                    return null;
-                self.waiter = @frame();
-                suspend {}
-                self.waiter = null;
-                return co_data().*;
+                return null;
             }
         }
 
-        pub fn cancel_wait(self: *const MsgQueue) void {
+        zfn pop_wait(self: *MsgQueue) ?*RcMsg {
+            if (self.pop_nowait()) |msg|
+                return msg;
+
+            self.waiter = @task();
+            @yield();
+            self.waiter = null;
+            return self.waiter_msg;
+        }
+
+        pub fn cancel_wait(self: *MsgQueue) void {
             if (self.waiter) |waiter| {
                 assert(self.is_empty());
-                co_data().* = null;
-                co.do_resume(waiter);
+                self.waiter_msg = null;
+                @resume(waiter, {});
             }
         }
 
@@ -541,7 +541,7 @@ const TCP = struct {
 
         /// clear && msg.unref()
         pub fn clear(self: *MsgQueue) void {
-            while (self.pop(false)) |msg|
+            while (self.pop_nowait()) |msg|
                 msg.unref();
         }
     };
@@ -568,7 +568,7 @@ const TCP = struct {
         self.send_list.cancel_wait();
 
         if (self.fdobj) |fdobj| {
-            fdobj.cancel();
+            fdobj.abort();
             fdobj.free();
             self.fdobj = null;
         }
@@ -615,7 +615,7 @@ const TCP = struct {
             const new_session = new(self.upstream);
             self.upstream.session = new_session;
 
-            nosuspend new_session.send_query(qmsg);
+            new_session.send_query(qmsg);
 
             if (self.is_idle())
                 self.free();
@@ -642,8 +642,8 @@ const TCP = struct {
     }
 
     /// [suspending] pop from send_list && add to ack_list
-    fn pop_qmsg(self: *TCP) ?*RcMsg {
-        const qmsg = self.send_list.pop(true) orelse return null;
+    zfn pop_qmsg(self: *TCP) ?*RcMsg {
+        const qmsg = zcall self.send_list.pop_wait() orelse return null;
         self.on_send_msg(qmsg);
         return qmsg;
     }
@@ -687,7 +687,7 @@ const TCP = struct {
             self.send_list.cancel_wait();
 
             if (self.fdobj) |fdobj| {
-                fdobj.cancel();
+                fdobj.abort();
                 fdobj.free();
                 self.fdobj = null;
             }
@@ -737,25 +737,24 @@ const TCP = struct {
         self.create_time = g.evloop.time;
 
         self.flags.starting = true;
-        co.start(query_sender, .{self});
+        _ = @spawn(g.allocator, query_sender, .{self}) catch unreachable;
         self.flags.starting = false;
 
         if (self.is_idle() and self.is_retire())
             self.free();
     }
 
-    fn query_sender(self: *TCP) void {
-        defer co.terminate(@frame(), @frameSize(query_sender));
-
+    zfn query_sender(self: *TCP) void {
         defer self.stop();
 
         const fd = net.new_tcp_conn_sock(self.upstream.addr.family()) orelse return;
         self.fdobj = EvLoop.Fd.new(fd);
 
-        self.connect() orelse return;
+        const conn_res = zcall self.connect();
+        if (conn_res == null) return;
 
         self.flags.in_sender = true;
-        co.start(reply_receiver, .{self});
+        _ = @spawn(g.allocator, reply_receiver, .{self}) catch unreachable;
         self.flags.in_sender = false;
 
         if (self.flags.stopping) {
@@ -763,13 +762,15 @@ const TCP = struct {
             return; // do stop()
         }
 
-        while (self.pop_qmsg()) |qmsg|
-            self.send(qmsg) orelse return;
+        while (true) {
+            const pop_res = zcall self.pop_qmsg();
+            const qmsg = pop_res orelse break;
+            const send_res = zcall self.send(qmsg);
+            if (send_res == null) return;
+        }
     }
 
-    fn reply_receiver(self: *TCP) void {
-        defer co.terminate(@frame(), @frameSize(reply_receiver));
-
+    zfn reply_receiver(self: *TCP) void {
         defer self.stop();
 
         var free_rmsg: ?*RcMsg = null;
@@ -778,7 +779,8 @@ const TCP = struct {
         while (true) {
             // read the len
             var len: u16 = undefined;
-            self.recv(std.mem.asBytes(&len)) orelse return;
+            const len_res = zcall self.recv(std.mem.asBytes(&len));
+            if (len_res == null) return;
 
             // check the len
             len = cc.ntohs(len);
@@ -799,7 +801,8 @@ const TCP = struct {
 
             // read the msg
             rmsg.len = len;
-            self.recv(rmsg.msg()) orelse return;
+            const msg_res = zcall self.recv(rmsg.msg());
+            if (msg_res == null) return;
 
             const prev_idle = self.is_idle();
 
@@ -807,7 +810,7 @@ const TCP = struct {
             self.on_recv_msg(rmsg);
 
             // will modify the msg.id
-            nosuspend server.on_reply(rmsg, self.upstream);
+            server.on_reply(rmsg, self.upstream);
 
             // all queries completed
             if (self.is_idle()) {
@@ -824,7 +827,7 @@ const TCP = struct {
     fn on_error(self: *const TCP, op: cc.ConstStr, errmsg: ?cc.ConstStr) ?void {
         const src = @src();
 
-        if (self.fdobj.?.canceled)
+        if (self.fdobj.?.aborted)
             return null;
 
         if (errmsg) |msg|
@@ -839,11 +842,12 @@ const TCP = struct {
         return self.tls.ssl.?;
     }
 
-    fn connect(self: *TCP) ?void {
+    zfn connect(self: *TCP) ?void {
         // null means strerror(errno)
         const errmsg: ?cc.ConstStr = e: {
             const fdobj = self.fdobj.?;
-            g.evloop.connect(fdobj, &self.upstream.addr) orelse break :e null;
+            const conn_res = zcall g.evloop.connect(fdobj, &self.upstream.addr);
+            if (conn_res == null) break :e null;
 
             if (has_tls and self.upstream.proto == .tls) {
                 self.tls.new_ssl(fdobj.fd, self.upstream.host) orelse break :e "unable to create ssl object";
@@ -852,11 +856,13 @@ const TCP = struct {
                     var err: c_int = undefined;
                     cc.SSL_connect(self.ssl(), &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_READ => {
-                            g.evloop.wait_readable(fdobj) orelse return null;
+                            const wait_res = zcall g.evloop.wait_readable(fdobj);
+                            if (wait_res == null) return null;
                             continue;
                         },
                         c.WOLFSSL_ERROR_WANT_WRITE => {
-                            g.evloop.wait_writable(fdobj) orelse return null;
+                            const wait_res = zcall g.evloop.wait_writable(fdobj);
+                            if (wait_res == null) return null;
                             continue;
                         },
                         else => {
@@ -880,7 +886,7 @@ const TCP = struct {
         return self.on_error("connect", errmsg);
     }
 
-    fn send(self: *TCP, qmsg: *RcMsg) ?void {
+    zfn send(self: *TCP, qmsg: *RcMsg) ?void {
         // null means strerror(errno)
         const errmsg: ?cc.ConstStr = e: {
             const fdobj = self.fdobj.?;
@@ -896,19 +902,21 @@ const TCP = struct {
                         .iov_len = qmsg.len,
                     },
                 };
-                g.evloop.writev(fdobj, &iovec) orelse break :e null;
+                const write_res = zcall g.evloop.writev(fdobj, &iovec);
+                if (write_res == null) break :e null;
             } else if (has_tls) {
                 // merge into one ssl record
                 var buf: [2 + c.DNS_QMSG_MAXSIZE]u8 align(2) = undefined;
                 const data = buf[0 .. 2 + qmsg.len];
                 std.mem.bytesAsValue(u16, data[0..2]).* = cc.htons(qmsg.len);
-                @memcpy(data[2..].ptr, qmsg.msg().ptr, qmsg.len);
+                @memcpy(data[2..][0..qmsg.len], qmsg.msg()[0..qmsg.len]);
 
                 while (true) {
                     var err: c_int = undefined;
                     cc.SSL_write(self.ssl(), data, &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_WRITE => {
-                            g.evloop.wait_writable(fdobj) orelse return null;
+                            const wait_res = zcall g.evloop.wait_writable(fdobj);
+                            if (wait_res == null) return null;
                             continue;
                         },
                         else => {
@@ -926,13 +934,14 @@ const TCP = struct {
     }
 
     /// read the `buf` full
-    fn recv(self: *TCP, buf: []u8) ?void {
+    zfn recv(self: *TCP, buf: []u8) ?void {
         // null means strerror(errno)
         const errmsg: ?cc.ConstStr = e: {
             const fdobj = self.fdobj.?;
 
             if (self.upstream.proto != .tls) {
-                g.evloop.read(fdobj, buf) catch |err| switch (err) {
+                const read_res = zcall g.evloop.read(fdobj, buf);
+                read_res catch |err| switch (err) {
                     error.eof => return null,
                     error.errno => break :e null,
                 };
@@ -945,7 +954,8 @@ const TCP = struct {
                             return null;
                         },
                         c.WOLFSSL_ERROR_WANT_READ => {
-                            g.evloop.wait_readable(fdobj) orelse return null;
+                            const wait_res = zcall g.evloop.wait_readable(fdobj);
+                            if (wait_res == null) return null;
                             continue;
                         },
                         else => {
@@ -1041,7 +1051,7 @@ pub const Group = struct {
 
     /// "[proto://][host@]ip[#port][?count=N][?life=N]"
     pub fn add(self: *Group, tag: Tag, url: []const u8) ?void {
-        @setCold(true);
+        @branchHint(.cold);
 
         var rest = url;
 
@@ -1140,7 +1150,7 @@ pub const Group = struct {
     }
 
     pub fn rm_useless(self: *Group) void {
-        @setCold(true);
+        @branchHint(.cold);
 
         var has_udpi = false;
         var has_tcpi = false;
@@ -1167,11 +1177,11 @@ pub const Group = struct {
 
     // ======================================================
 
-    /// [nosuspend]
+    /// [non-suspending]
     pub fn send(self: *Group, qmsg: *RcMsg, udpi: bool) void {
         const verbose_info = if (g.verbose()) .{
             .qid = dns.get_id(qmsg.msg()),
-            .from = cc.b2s(udpi, "udp", "tcp"),
+            .from = if (udpi) "udp" else "tcp",
         } else undefined;
 
         const in_proto: Proto = if (udpi) .udpi else .tcpi;
@@ -1187,7 +1197,7 @@ pub const Group = struct {
                     .{ cc.to_uint(verbose_info.qid), verbose_info.from, upstream.url },
                 );
 
-            nosuspend upstream.send(qmsg);
+            upstream.send(qmsg);
         }
     }
 };

@@ -12,7 +12,6 @@ const net = @import("net.zig");
 const ipset = @import("ipset.zig");
 const server = @import("server.zig");
 const EvLoop = @import("EvLoop.zig");
-const co = @import("co.zig");
 const groups = @import("groups.zig");
 const cache = @import("cache.zig");
 const verdict_cache = @import("verdict_cache.zig");
@@ -20,14 +19,31 @@ const assert = std.debug.assert;
 
 // ============================================================================
 
-/// the rewrite is to avoid generating unnecessary code in release mode.
-pub fn panic(msg: []const u8, error_return_trace: ?*std.builtin.StackTrace, ret_addr: ?usize) noreturn {
-    @setCold(true);
+pub const ZContext = struct {
+    pub const Result = void;
+    // Task-level @cancel is not adopted yet; waits are woken via @resume only.
+    pub const ResumeArg = void;
+
+    pub fn on_finish(_: *@This(), task: *@Task()) void {
+        task.free(g.allocator);
+    }
+};
+
+/// Official root panic override: `std.debug.FullPanic` is the supported
+/// customization point (not a hack). `std.debug.no_panic` is the built-in
+/// minimal handler, but it uses `@trap()` (SIGILL), while this project keeps
+/// the old 0.10.1 policy: full message + stack trace in Debug/ReleaseSafe,
+/// and a direct libc `abort()` (SIGABRT) in ReleaseFast/Small without pulling
+/// in default panic formatting/stack-trace code.
+fn custom_panic(msg: []const u8, first_trace_addr: ?usize) noreturn {
+    @branchHint(.cold);
     if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe)
-        std.builtin.default_panic(msg, error_return_trace, ret_addr)
+        std.debug.defaultPanic(msg, first_trace_addr)
     else
         cc.abort();
 }
+
+pub const panic = std.debug.FullPanic(custom_panic);
 
 // ============================================================================
 
@@ -45,9 +61,8 @@ pub fn call_module_fn(comptime fn_enum: FnEnum, args: anytype) void {
         const module_name: cc.ConstStr = modules.name_list[i];
         if (@hasDecl(module, fn_name)) {
             if (false) log.debug(@src(), "%s.%s()", .{ module_name, fn_name.ptr });
-            const options: std.builtin.CallOptions = .{};
             const func = @field(module, fn_name);
-            @call(options, func, args);
+            @call(.auto, func, args);
         }
     }
 }
@@ -63,13 +78,11 @@ var _gpa: gpa_t = undefined;
 
 var _pipe_fds: [2]c_int = undefined;
 
-fn sig_handler(sig: c_int) callconv(.C) void {
+fn sig_handler(sig: c_int) callconv(.c) void {
     _ = cc.write(_pipe_fds[1], std.mem.asBytes(&sig));
 }
 
-fn sig_listener() void {
-    defer co.terminate(@frame(), @frameSize(sig_listener));
-
+zfn sig_listener() void {
     const src = @src();
 
     cc.pipe2(&_pipe_fds, c.O_CLOEXEC | c.O_NONBLOCK) orelse {
@@ -94,7 +107,8 @@ fn sig_listener() void {
     while (true) {
         var sig: c_int = undefined;
 
-        g.evloop.read(fdobj, std.mem.asBytes(&sig)) catch |err| switch (err) {
+        const res = zcall g.evloop.read(fdobj, std.mem.asBytes(&sig));
+        res catch |err| switch (err) {
             error.eof => return log.err(src, "read(fd:%d) failed: EOF", .{fdobj.fd}),
             error.errno => return log.err(src, "read(fd:%d) failed: (%d) %m", .{ fdobj.fd, cc.errno() }),
         };
@@ -213,7 +227,7 @@ pub fn main() u8 {
         log.info(src, "num of packets to trustdns: %u", .{cc.to_uint(g.trustdns_packet_n)});
 
     if (g.default_tag == .none) {
-        const action = cc.b2s(g.flags.noip_as_chnip, "accept", "filter");
+        const action: cc.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
         log.info(src, "%s no-ip reply from chinadns", .{action});
     }
 
@@ -227,7 +241,7 @@ pub fn main() u8 {
 
     server.start();
 
-    co.start(sig_listener, .{});
+    _ = @spawn(g.allocator, sig_listener, .{}) catch unreachable;
 
     g.evloop.run();
 

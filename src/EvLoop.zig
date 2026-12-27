@@ -4,7 +4,6 @@ const build_opts = @import("build_opts");
 const g = @import("g.zig");
 const c = @import("c.zig");
 const cc = @import("cc.zig");
-const co = @import("co.zig");
 const log = @import("log.zig");
 const net = @import("net.zig");
 const Rc = @import("Rc.zig");
@@ -31,17 +30,15 @@ epfd: c_int,
 
 comptime {
     // @compileLog("sizeof(Fd):", @sizeOf(Fd));
-    // @compileLog("sizeof(anyframe):", @sizeOf(anyframe));
-    // @compileLog("sizeof(?anyframe):", @sizeOf(?anyframe));
 }
 
 /// wrap the raw fd to work with evloop
 pub const Fd = struct {
-    read_frame: ?anyframe = null, // waiting for readable event
-    write_frame: ?anyframe = null, // waiting for writable event
+    read_task: ?*@Task() = null, // waiting for readable event
+    write_task: ?*@Task() = null, // waiting for writable event
     fd: c_int,
     rc: Rc = .{},
-    canceled: bool = false,
+    aborted: bool = false,
 
     /// for evloop.change_list
     pub const State = packed struct {
@@ -87,8 +84,8 @@ pub const Fd = struct {
     pub fn free(self: *Fd) void {
         if (self.rc.unref() > 0) return;
 
-        assert(self.read_frame == null);
-        assert(self.write_frame == null);
+        assert(self.read_task == null);
+        assert(self.write_task == null);
 
         g.evloop.on_close_fd(self);
         _ = cc.close(self.fd);
@@ -101,18 +98,18 @@ pub const Fd = struct {
 
     pub fn get_state(self: *const Fd) State {
         return .{
-            .read = self.read_frame != null,
-            .write = self.write_frame != null,
+            .read = self.read_task != null,
+            .write = self.write_task != null,
         };
     }
 
     pub fn get_events(self: *const Fd) u32 {
         var events: u32 = 0;
 
-        if (self.read_frame != null)
+        if (self.read_task != null)
             events |= EVENTS.read;
 
-        if (self.write_frame != null)
+        if (self.write_task != null)
             events |= EVENTS.write;
 
         if (events != 0)
@@ -121,28 +118,30 @@ pub const Fd = struct {
         return events;
     }
 
-    pub fn cancel(self: *Fd) void {
-        if (self.canceled)
+    /// Abort pending/future I/O waits on this Fd wrapper; wake waiters to
+    /// observe ECANCELED; does not close the underlying fd.
+    pub fn abort(self: *Fd) void {
+        if (self.aborted)
             return;
 
-        self.canceled = true;
+        self.aborted = true;
 
         _ = self.ref();
         defer self.unref();
 
-        if (self.read_frame) |frame|
-            co.do_resume(frame);
+        if (self.read_task) |task|
+            @resume(task, {});
 
-        if (self.write_frame) |frame|
-            co.do_resume(frame);
+        if (self.write_task) |task|
+            @resume(task, {});
 
-        assert(self.read_frame == null);
-        assert(self.write_frame == null);
+        assert(self.read_task == null);
+        assert(self.write_task == null);
     }
 
-    /// return `true` if canceled and set errno to `ECANCELED`
-    pub fn is_canceled(self: *const Fd) bool {
-        if (self.canceled) {
+    /// return `true` if aborted and set errno to `ECANCELED`
+    pub fn is_aborted(self: *const Fd) bool {
+        if (self.aborted) {
             cc.set_errno(c.ECANCELED);
             return true;
         }
@@ -208,7 +207,7 @@ const Ev = opaque {
     }
 
     pub inline fn from(ptr: anytype) Ptr(Ev, @TypeOf(ptr)) {
-        return @ptrCast(Ptr(Ev, @TypeOf(ptr)), ptr);
+        return @ptrCast(ptr);
     }
 
     pub inline fn get_events(self: *const Ev) u32 {
@@ -276,15 +275,14 @@ fn ev_del(self: *EvLoop, fdobj: *const Fd) bool {
 
 // ======================================================================
 
-fn set_frame(fdobj: *Fd, comptime field_name: []const u8, frame: anyframe) void {
-    assert(!fdobj.canceled);
+fn set_task(fdobj: *Fd, comptime field_name: []const u8, task: *@Task()) void {
+    assert(!fdobj.aborted);
     assert(@field(fdobj, field_name) == null);
-    @field(fdobj, field_name) = frame;
+    @field(fdobj, field_name) = task;
 }
 
-/// `frame` used for assert() check
-fn unset_frame(fdobj: *Fd, comptime field_name: []const u8, frame: anyframe) void {
-    assert(@field(fdobj, field_name) == frame);
+fn unset_task(fdobj: *Fd, comptime field_name: []const u8, task: *@Task()) void {
+    assert(@field(fdobj, field_name) == task);
     @field(fdobj, field_name) = null;
 }
 
@@ -294,22 +292,22 @@ const EvType = enum {
 
     pub fn field_name(self: EvType) []const u8 {
         return switch (self) {
-            .read => "read_frame",
-            .write => "write_frame",
+            .read => "read_task",
+            .write => "write_task",
         };
     }
 };
 
-/// before suspend {}
-fn add_listener(self: *EvLoop, fdobj: *Fd, comptime ev: EvType, frame: anyframe) void {
+/// before @yield()
+fn add_listener(self: *EvLoop, fdobj: *Fd, comptime ev: EvType, task: *@Task()) void {
     self.cache_change(fdobj); // save the original state
-    set_frame(fdobj, comptime ev.field_name(), frame);
+    set_task(fdobj, comptime ev.field_name(), task);
 }
 
-/// after suspend {}
-fn del_listener(self: *EvLoop, fdobj: *Fd, comptime ev: EvType, frame: anyframe) void {
+/// after @yield()
+fn del_listener(self: *EvLoop, fdobj: *Fd, comptime ev: EvType, task: *@Task()) void {
     self.cache_change(fdobj); // save the original state
-    unset_frame(fdobj, comptime ev.field_name(), frame);
+    unset_task(fdobj, comptime ev.field_name(), task);
 }
 
 fn cache_change(self: *EvLoop, fdobj: *const Fd) void {
@@ -380,7 +378,7 @@ pub fn run(self: *EvLoop) void {
 
         // handling timeout events and get the next interval
         var timer: Timer = .{};
-        nosuspend root.call_module_fn(.check_timeout, .{&timer});
+        root.call_module_fn(.check_timeout, .{&timer});
 
         // empty the list before starting a new epoll_wait
         self.destroyed.clearRetainingCapacity();
@@ -416,11 +414,11 @@ pub fn run(self: *EvLoop) void {
             _ = fdobj.ref();
             defer fdobj.unref();
 
-            if (fdobj.read_frame != null and revents & (EVENTS.read | EVENTS.err) != 0)
-                co.do_resume(fdobj.read_frame.?);
+            if (fdobj.read_task != null and revents & (EVENTS.read | EVENTS.err) != 0)
+                @resume(fdobj.read_task.?, {});
 
-            if (fdobj.write_frame != null and revents & (EVENTS.write | EVENTS.err) != 0)
-                co.do_resume(fdobj.write_frame.?);
+            if (fdobj.write_task != null and revents & (EVENTS.write | EVENTS.err) != 0)
+                @resume(fdobj.write_task.?, {});
         }
     }
 }
@@ -433,40 +431,40 @@ comptime {
     assert(c.EAGAIN == c.EWOULDBLOCK);
 }
 
-/// return `null` if fdobj is canceled. \
+/// return `null` if fdobj is aborted. \
 /// used for external modules, not for this module: \
 /// because the coroutine chains consume at least 24 bytes per level (x86_64).
-pub fn wait_readable(self: *EvLoop, fdobj: *Fd) ?void {
-    self.add_listener(fdobj, .read, @frame());
-    suspend {}
-    self.del_listener(fdobj, .read, @frame());
+pub zfn wait_readable(self: *EvLoop, fdobj: *Fd) ?void {
+    self.add_listener(fdobj, .read, @task());
+    @yield();
+    self.del_listener(fdobj, .read, @task());
 
-    if (fdobj.is_canceled())
+    if (fdobj.is_aborted())
         return null;
 }
 
-/// return `null` if fdobj is canceled. \
+/// return `null` if fdobj is aborted. \
 /// used for external modules, not for this module: \
 /// because the coroutine chains consume at least 24 bytes per level (x86_64).
-pub fn wait_writable(self: *EvLoop, fdobj: *Fd) ?void {
-    self.add_listener(fdobj, .write, @frame());
-    suspend {}
-    self.del_listener(fdobj, .write, @frame());
+pub zfn wait_writable(self: *EvLoop, fdobj: *Fd) ?void {
+    self.add_listener(fdobj, .write, @task());
+    @yield();
+    self.del_listener(fdobj, .write, @task());
 
-    if (fdobj.is_canceled())
+    if (fdobj.is_aborted())
         return null;
 }
 
-pub fn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
+pub zfn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
     cc.connect(fdobj.fd, addr) orelse {
         if (cc.errno() != c.EINPROGRESS)
             return null;
 
-        self.add_listener(fdobj, .write, @frame());
-        suspend {}
-        self.del_listener(fdobj, .write, @frame());
+        self.add_listener(fdobj, .write, @task());
+        @yield();
+        self.del_listener(fdobj, .write, @task());
 
-        if (fdobj.is_canceled())
+        if (fdobj.is_aborted())
             return null;
 
         if (net.getsockopt_int(fdobj.fd, c.SOL_SOCKET, c.SO_ERROR, "SO_ERROR")) |err| {
@@ -480,15 +478,15 @@ pub fn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
     };
 }
 
-pub fn accept(self: *EvLoop, fdobj: *Fd, src_addr: ?*cc.SockAddr) ?c_int {
-    while (!fdobj.is_canceled()) {
+pub zfn accept(self: *EvLoop, fdobj: *Fd, src_addr: ?*cc.SockAddr) ?c_int {
+    while (!fdobj.is_aborted()) {
         return cc.accept4(fdobj.fd, src_addr, c.SOCK_NONBLOCK | c.SOCK_CLOEXEC) orelse {
             if (cc.errno() != c.EAGAIN)
                 return null;
 
-            self.add_listener(fdobj, .read, @frame());
-            suspend {}
-            self.del_listener(fdobj, .read, @frame());
+            self.add_listener(fdobj, .read, @task());
+            @yield();
+            self.del_listener(fdobj, .read, @task());
 
             continue;
         };
@@ -498,11 +496,11 @@ pub fn accept(self: *EvLoop, fdobj: *Fd, src_addr: ?*cc.SockAddr) ?c_int {
 const ReadErr = error{ eof, errno };
 
 /// read the `buf` full (for stream-based file/socket/pipe)
-pub fn read(self: *EvLoop, fdobj: *Fd, buf: []u8) ReadErr!void {
+pub zfn read(self: *EvLoop, fdobj: *Fd, buf: []u8) ReadErr!void {
     var nread: usize = 0;
 
     while (nread < buf.len) {
-        if (fdobj.is_canceled())
+        if (fdobj.is_aborted())
             return ReadErr.errno; // ECANCELED
 
         if (cc.read(fdobj.fd, buf[nread..])) |n| {
@@ -516,33 +514,33 @@ pub fn read(self: *EvLoop, fdobj: *Fd, buf: []u8) ReadErr!void {
 
         // https://man7.org/linux/man-pages/man7/epoll.7.html
         if (nread < buf.len) {
-            self.add_listener(fdobj, .read, @frame());
-            suspend {}
-            self.del_listener(fdobj, .read, @frame());
+            self.add_listener(fdobj, .read, @task());
+            @yield();
+            self.del_listener(fdobj, .read, @task());
         }
     }
 }
 
-pub fn read_udp(self: *EvLoop, fdobj: *Fd, buf: []u8, src_addr: ?*cc.SockAddr) ?usize {
-    while (!fdobj.is_canceled()) {
+pub zfn read_udp(self: *EvLoop, fdobj: *Fd, buf: []u8, src_addr: ?*cc.SockAddr) ?usize {
+    while (!fdobj.is_aborted()) {
         return cc.recvfrom(fdobj.fd, buf, 0, src_addr) orelse {
             if (cc.errno() != c.EAGAIN)
                 return null;
 
-            self.add_listener(fdobj, .read, @frame());
-            suspend {}
-            self.del_listener(fdobj, .read, @frame());
+            self.add_listener(fdobj, .read, @task());
+            @yield();
+            self.del_listener(fdobj, .read, @task());
 
             continue;
         };
     } else return null;
 }
 
-pub fn write(self: *EvLoop, fdobj: *Fd, data: []const u8) ?void {
+pub zfn write(self: *EvLoop, fdobj: *Fd, data: []const u8) ?void {
     var nsend: usize = 0;
 
     while (nsend < data.len) {
-        if (fdobj.is_canceled())
+        if (fdobj.is_aborted())
             return null;
 
         if (cc.send(fdobj.fd, data[nsend..], 0)) |n| {
@@ -554,20 +552,20 @@ pub fn write(self: *EvLoop, fdobj: *Fd, data: []const u8) ?void {
 
         // https://man7.org/linux/man-pages/man7/epoll.7.html
         if (nsend < data.len) {
-            self.add_listener(fdobj, .write, @frame());
-            suspend {}
-            self.del_listener(fdobj, .write, @frame());
+            self.add_listener(fdobj, .write, @task());
+            @yield();
+            self.del_listener(fdobj, .write, @task());
         }
     }
 }
 
 /// the `iovec` struct will be modified
-pub fn writev(self: *EvLoop, fdobj: *Fd, in_iovec: []cc.iovec_t) ?void {
+pub zfn writev(self: *EvLoop, fdobj: *Fd, in_iovec: []cc.iovec_t) ?void {
     var iovec = in_iovec;
     var iovec_len = cc.iovec_len(iovec);
 
     while (iovec_len > 0) {
-        if (fdobj.is_canceled())
+        if (fdobj.is_aborted())
             return null;
 
         if (cc.writev(fdobj.fd, iovec)) |n| {
@@ -580,9 +578,9 @@ pub fn writev(self: *EvLoop, fdobj: *Fd, in_iovec: []cc.iovec_t) ?void {
 
         // https://man7.org/linux/man-pages/man7/epoll.7.html
         if (iovec_len > 0) {
-            self.add_listener(fdobj, .write, @frame());
-            suspend {}
-            self.del_listener(fdobj, .write, @frame());
+            self.add_listener(fdobj, .write, @task());
+            @yield();
+            self.del_listener(fdobj, .write, @task());
         }
     }
 }

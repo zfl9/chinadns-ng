@@ -2,7 +2,6 @@ const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
 const cc = @import("cc.zig");
-const co = @import("co.zig");
 const log = @import("log.zig");
 const net = @import("net.zig");
 const dnl = @import("dnl.zig");
@@ -93,7 +92,7 @@ const Query = struct {
     }
 
     pub fn from_node(node: *Node) *Query {
-        return @fieldParentPtr(Query, "node", node);
+        return @fieldParentPtr("node", node);
     }
 
     pub fn get_deadline(self: *const Query) u64 {
@@ -204,25 +203,23 @@ var _query_list: Query.List = undefined;
 
 // =======================================================================================================
 
-fn tcp_listener(fd: c_int, ip: cc.ConstStr, port: u16) void {
-    defer co.terminate(@frame(), @frameSize(tcp_listener));
-
+zfn tcp_listener(fd: c_int, ip: cc.ConstStr, port: u16) void {
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
 
     while (true) {
         var src_addr: cc.SockAddr = undefined;
-        const conn_fd = g.evloop.accept(fdobj, &src_addr) orelse {
+        const res = zcall g.evloop.accept(fdobj, &src_addr);
+        const conn_fd = res orelse {
             log.warn(@src(), "accept(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, cc.to_uint(port), cc.errno() });
             continue;
         };
         net.setup_tcp_conn_sock(conn_fd);
-        co.start(tcp_server, .{ conn_fd, &src_addr });
+        _ = @spawn(g.allocator, tcp_server, .{ conn_fd, &src_addr }) catch unreachable;
     }
 }
 
-fn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
-    defer co.terminate(@frame(), @frameSize(tcp_server));
+zfn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
 
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
@@ -246,7 +243,8 @@ fn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
         while (true) {
             // read len (be16)
             var len: u16 = undefined;
-            g.evloop.read(fdobj, std.mem.asBytes(&len)) catch |err| switch (err) {
+            const res = zcall g.evloop.read(fdobj, std.mem.asBytes(&len));
+            res catch |err| switch (err) {
                 error.eof => return,
                 error.errno => break :e .{ .op = "read_len" },
             };
@@ -269,12 +267,13 @@ fn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
 
             // read msg
             qmsg.len = len;
-            g.evloop.read(fdobj, qmsg.msg()) catch |err| switch (err) {
+            const res2 = zcall g.evloop.read(fdobj, qmsg.msg());
+            res2 catch |err| switch (err) {
                 error.eof => break :e .{ .op = "read_msg", .msg = "connection closed" },
                 error.errno => break :e .{ .op = "read_msg" },
             };
 
-            nosuspend on_query(qmsg, fdobj, &src_addr, .{ .from = .tcp });
+            on_query(qmsg, fdobj, &src_addr, .{ .from = .tcp });
         }
     };
 
@@ -288,9 +287,7 @@ fn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
         log.warn(src, "%s(fd:%d, %s#%u) failed: (%d) %m", .{ e.op, fd, &ip, cc.to_uint(port), cc.errno() });
 }
 
-fn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
-    defer co.terminate(@frame(), @frameSize(udp_server));
-
+zfn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
 
@@ -309,13 +306,14 @@ fn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
         }
 
         var src_addr: cc.SockAddr = undefined;
-        const len = g.evloop.read_udp(fdobj, qmsg.buf(), &src_addr) orelse {
+        const res = zcall g.evloop.read_udp(fdobj, qmsg.buf(), &src_addr);
+        const len = res orelse {
             log.warn(@src(), "recvfrom(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, cc.to_uint(port), cc.errno() });
             continue;
         };
         qmsg.len = cc.to_u16(len);
 
-        nosuspend on_query(qmsg, fdobj, &src_addr, .{ .from = .udp });
+        on_query(qmsg, fdobj, &src_addr, .{ .from = .udp });
     }
 }
 
@@ -413,7 +411,7 @@ const QueryLog = struct {
     }
 };
 
-/// nosuspend
+/// non-suspending
 fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qflags: Query.Flags) void {
     const msg = qmsg.msg();
     var qflags = in_qflags;
@@ -510,7 +508,7 @@ fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qf
             }
         }
 
-        // sync && nosuspend
+        // sync && non-suspending
         send_reply(cache_msg, fdobj, src_addr, bufsz, id, qflags);
 
         if (ttl > ttl_r)
@@ -564,10 +562,10 @@ fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qf
     }
 }
 
-/// nosuspend
+/// non-suspending
 fn send_query(to_tag: Tag, qmsg: *RcMsg, udpi: bool, q: *const Query, qlog: *const QueryLog) void {
     if (g.verbose()) qlog.forward(q, to_tag);
-    nosuspend groups.get_upstream_group(to_tag).send(qmsg, udpi);
+    groups.get_upstream_group(to_tag).send(qmsg, udpi);
 }
 
 // =========================================================================
@@ -616,7 +614,7 @@ const ReplyLog = struct {
     }
 
     pub noinline fn china_noip(self: *const ReplyLog) void {
-        const action = cc.b2s(g.flags.noip_as_chnip, "accept", "filter");
+        const action: cc.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
         log.info(
             @src(),
             "reply(qid:%u, tag:%s, qtype:%u, '%s') has no answer ip [%s]",
@@ -653,7 +651,7 @@ fn use_china_reply(msg: []const u8, qnamelen: c_int, p_test_res: *?dns.TestIpRes
     };
 }
 
-/// [nosuspend]
+/// [non-suspending]
 pub fn on_reply(rmsg: *RcMsg, upstream: *const Upstream) void {
     var msg = rmsg.msg();
 
@@ -769,7 +767,7 @@ pub fn on_reply(rmsg: *RcMsg, upstream: *const Upstream) void {
     if (cache.add(msg, qnamelen, &ttl))
         if (g.verbose()) rlog.cache(ttl, msg.len);
 
-    // [sync && nosuspend] send reply to client
+    // [sync && non-suspending] send reply to client
     if (q.flags.from_client())
         send_reply(msg, q.fdobj, &q.src_addr, q.bufsz, q.id, q.flags);
 
@@ -779,7 +777,7 @@ pub fn on_reply(rmsg: *RcMsg, upstream: *const Upstream) void {
 
 // =========================================================================
 
-/// [sync && nosuspend]
+/// [sync && non-suspending]
 fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, bufsz: u16, id: c.be16, qflags: Query.Flags) void {
     var iovec = [_]cc.iovec_t{
         undefined, // for tcp (length field)
@@ -821,7 +819,7 @@ fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, 
     }
 }
 
-/// [sync && nosuspend] for bad query msg
+/// [sync && non-suspending] for bad query msg
 fn send_reply_bad(msg: []u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, qflags: Query.Flags) void {
     if (msg.len >= dns.header_len())
         _ = dns.empty_reply(msg, 0);
@@ -853,7 +851,8 @@ var _tcp_sender: TcpSender = undefined;
 
 const TcpSender = struct {
     list: Node, // queue head
-    pop_co: ?anyframe = null, // suspending on pop()
+    pop_task: ?*@Task() = null, // waiting on pop()
+    pending_task: Task = undefined,
     sending_time: u64 = 0, // start time (ms)
     sending_fdobj: *EvLoop.Fd = undefined,
 
@@ -862,7 +861,7 @@ const TcpSender = struct {
         task: Task,
 
         pub fn from_node(node: *Node) *TaskNode {
-            return @fieldParentPtr(TaskNode, "node", node);
+            return @fieldParentPtr("node", node);
         }
     };
 
@@ -897,15 +896,13 @@ const TcpSender = struct {
         };
         self.list.init();
 
-        co.start(sender, .{self});
+        _ = @spawn(g.allocator, sender, .{self}) catch unreachable;
     }
 
-    fn sender(self: *TcpSender) void {
-        defer co.terminate(@frame(), @frameSize(sender));
-
+    zfn sender(self: *TcpSender) void {
         while (true) {
             var task: Task = undefined;
-            self.pop(&task);
+            zcall self.pop(&task);
 
             const src = @src();
             var logging = false;
@@ -942,7 +939,8 @@ const TcpSender = struct {
             self.sending_time = g.evloop.time;
             self.sending_fdobj = task.fdobj;
 
-            g.evloop.write(task.fdobj, task.data.bytes) orelse on_error(task.fdobj);
+            const res = zcall g.evloop.write(task.fdobj, task.data.bytes);
+            if (res == null) on_error(task.fdobj);
 
             if (logging)
                 log.warn(
@@ -970,20 +968,15 @@ const TcpSender = struct {
 
     pub fn on_timeout(self: *TcpSender) void {
         assert(self.sending_time > 0);
-        self.sending_fdobj.cancel();
+        self.sending_fdobj.abort();
     }
 
-    fn co_data() *Task {
-        return co.data(Task);
-    }
-
-    fn pop(self: *TcpSender, task: *Task) void {
+    zfn pop(self: *TcpSender, task: *Task) void {
         if (self.list.is_empty()) {
-            self.pop_co = @frame();
-            suspend {}
-            self.pop_co = null;
-
-            task.* = co_data().*;
+            self.pop_task = @task();
+            @yield();
+            self.pop_task = null;
+            task.* = self.pending_task;
         } else {
             const task_node = TaskNode.from_node(self.list.head());
             task_node.node.unlink();
@@ -995,13 +988,13 @@ const TcpSender = struct {
     }
 
     pub fn send(self: *TcpSender, fdobj: *EvLoop.Fd, iovec: []cc.iovec_t) void {
-        if (self.pop_co) |pop_co| {
+        if (self.pop_task) |task| {
             assert(self.list.is_empty());
-            co_data().* = .{
+            self.pending_task = .{
                 .fdobj = fdobj,
                 .data = .{ .iovec = iovec },
             };
-            co.do_resume(pop_co);
+            @resume(task, {});
         } else {
             const task_node = g.allocator.create(TaskNode) catch unreachable;
             task_node.* = .{
@@ -1023,7 +1016,7 @@ pub fn check_timeout(timer: *EvLoop.Timer) void {
     // check tcp_sender
     while (_tcp_sender.get_deadline()) |deadline| {
         if (timer.check_deadline(deadline))
-            nosuspend _tcp_sender.on_timeout()
+            _tcp_sender.on_timeout()
         else
             break;
     }
@@ -1033,7 +1026,7 @@ pub fn check_timeout(timer: *EvLoop.Timer) void {
     while (it.next()) |q_node| {
         const q = Query.from_node(q_node);
         if (timer.check_deadline(q.get_deadline()))
-            nosuspend q.on_timeout()
+            q.on_timeout()
         else
             break;
     }
@@ -1049,10 +1042,10 @@ noinline fn do_start(ip: cc.ConstStr, port: u16, socktype: net.SockType) void {
         switch (socktype) {
             .tcp => {
                 cc.listen(fd, 1024) orelse break :e "listen";
-                co.start(tcp_listener, .{ fd, ip, port });
+                _ = @spawn(g.allocator, tcp_listener, .{ fd, ip, port }) catch unreachable;
             },
             .udp => {
-                co.start(udp_server, .{ fd, ip, port });
+                _ = @spawn(g.allocator, udp_server, .{ fd, ip, port }) catch unreachable;
             },
         }
         return;
