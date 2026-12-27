@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const log = @import("log.zig");
 const net = @import("net.zig");
 const dnl = @import("dnl.zig");
@@ -19,7 +18,7 @@ const assert = std.debug.assert;
 
 comptime {
     // @compileLog("sizeof(QueryCtx):", @sizeOf(QueryCtx), "alignof(QueryCtx):", @alignOf(QueryCtx));
-    // @compileLog("sizeof(cc.SockAddr):", @sizeOf(cc.SockAddr), "alignof(cc.SockAddr):", @alignOf(cc.SockAddr));
+    // @compileLog("sizeof(c.SockAddr):", @sizeOf(c.SockAddr), "alignof(c.SockAddr):", @alignOf(c.SockAddr));
     // @compileLog("sizeof(Query.Flags):", @sizeOf(Query.Flags), "bit_sizeof(Query.Flags):", @bitSizeOf(Query.Flags));
 }
 
@@ -33,7 +32,7 @@ const Query = struct {
     req_time: u64, // monotonic time (ms)
 
     // alignment: 4
-    src_addr: cc.SockAddr,
+    src_addr: c.SockAddr,
 
     // alignment: 2
     qid: u16,
@@ -53,7 +52,7 @@ const Query = struct {
             return self.from != .local;
         }
 
-        pub inline fn get_from_str(self: Flags) cc.ConstStr {
+        pub inline fn get_from_str(self: Flags) c.ConstStr {
             return switch (self.from) {
                 .udp => "udp",
                 .tcp => "tcp",
@@ -62,7 +61,7 @@ const Query = struct {
         }
     };
 
-    fn new(qid: u16, id: c.be16, bufsz: u16, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, tag: Tag, flags: Flags) *Query {
+    fn new(qid: u16, id: c.be16, bufsz: u16, fdobj: *EvLoop.Fd, src_addr: *const c.SockAddr, tag: Tag, flags: Flags) *Query {
         const self = g.allocator.create(Query) catch unreachable;
 
         self.* = .{
@@ -96,7 +95,7 @@ const Query = struct {
     }
 
     pub fn get_deadline(self: *const Query) u64 {
-        return self.req_time + cc.to_u64(g.upstream_timeout) * 1000;
+        return self.req_time + c.to_u64(g.upstream_timeout) * 1000;
     }
 
     /// remove from query_list and free()
@@ -104,7 +103,7 @@ const Query = struct {
         if (g.verbose()) {
             const from = self.flags.get_from_str();
 
-            var ip: cc.IpStrBuf = undefined;
+            var ip: c.IpStrBuf = undefined;
             var port: u16 = undefined;
 
             if (self.flags.from_client()) {
@@ -118,7 +117,7 @@ const Query = struct {
             log.warn(
                 @src(),
                 "query(qid:%u, id:%u, tag:%s) from %s://%s#%u [timeout]",
-                .{ cc.to_uint(self.qid), cc.to_uint(self.id), self.tag.name(), from, &ip, cc.to_uint(port) },
+                .{ c.to_uint(self.qid), c.to_uint(self.id), self.tag.name(), from, &ip, c.to_uint(port) },
             );
         }
 
@@ -147,7 +146,7 @@ const Query = struct {
             self: *List,
             msg: []u8,
             fdobj: *EvLoop.Fd,
-            src_addr: *const cc.SockAddr,
+            src_addr: *const c.SockAddr,
             bufsz: u16,
             tag: Tag,
             flags: Flags,
@@ -203,15 +202,15 @@ var _query_list: Query.List = undefined;
 
 // =======================================================================================================
 
-zfn tcp_listener(fd: c_int, ip: cc.ConstStr, port: u16) void {
+zfn tcp_listener(fd: c_int, ip: c.ConstStr, port: u16) void {
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
 
     while (true) {
-        var src_addr: cc.SockAddr = undefined;
+        var src_addr: c.SockAddr = undefined;
         const res = zcall g.evloop.accept(fdobj, &src_addr);
         const conn_fd = res orelse {
-            log.warn(@src(), "accept(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, cc.to_uint(port), cc.errno() });
+            log.warn(@src(), "accept(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, c.to_uint(port), c.errno() });
             continue;
         };
         net.setup_tcp_conn_sock(conn_fd);
@@ -219,7 +218,7 @@ zfn tcp_listener(fd: c_int, ip: cc.ConstStr, port: u16) void {
     }
 }
 
-zfn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
+zfn tcp_server(fd: c_int, p_src_addr: *const c.SockAddr) void {
 
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
@@ -227,16 +226,16 @@ zfn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
     // copy to local variable
     const src_addr = p_src_addr.*;
 
-    var ip: cc.IpStrBuf = undefined;
+    var ip: c.IpStrBuf = undefined;
     var port: u16 = undefined;
     if (g.verbose()) src_addr.to_text(&ip, &port);
 
     const src = @src();
 
-    if (g.verbose()) log.info(src, "new connection:%d from %s#%u", .{ fd, &ip, cc.to_uint(port) });
-    defer if (g.verbose()) log.info(src, "close connection:%d from %s#%u", .{ fd, &ip, cc.to_uint(port) });
+    if (g.verbose()) log.info(src, "new connection:%d from %s#%u", .{ fd, &ip, c.to_uint(port) });
+    defer if (g.verbose()) log.info(src, "close connection:%d from %s#%u", .{ fd, &ip, c.to_uint(port) });
 
-    const e: struct { op: cc.ConstStr, msg: ?cc.ConstStr = null } = e: {
+    const e: struct { op: c.ConstStr, msg: ?c.ConstStr = null } = e: {
         var free_qmsg: ?*RcMsg = null;
         defer if (free_qmsg) |qmsg| qmsg.free();
 
@@ -249,9 +248,9 @@ zfn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
                 error.errno => break :e .{ .op = "read_len" },
             };
 
-            len = cc.ntohs(len);
+            len = c.ntohs(len);
             if (len < 1 or len > c.DNS_QMSG_MAXSIZE) {
-                log.warn(src, "invalid message length: %u", .{cc.to_uint(len)});
+                log.warn(src, "invalid message length: %u", .{c.to_uint(len)});
                 break :e .{ .op = "read_len", .msg = "invalid len" };
             }
 
@@ -282,12 +281,12 @@ zfn tcp_server(fd: c_int, p_src_addr: *const cc.SockAddr) void {
     if (!g.verbose()) src_addr.to_text(&ip, &port);
 
     if (e.msg) |msg|
-        log.warn(src, "%s(fd:%d, %s#%u) failed: %s", .{ e.op, fd, &ip, cc.to_uint(port), msg })
+        log.warn(src, "%s(fd:%d, %s#%u) failed: %s", .{ e.op, fd, &ip, c.to_uint(port), msg })
     else
-        log.warn(src, "%s(fd:%d, %s#%u) failed: (%d) %m", .{ e.op, fd, &ip, cc.to_uint(port), cc.errno() });
+        log.warn(src, "%s(fd:%d, %s#%u) failed: (%d) %m", .{ e.op, fd, &ip, c.to_uint(port), c.errno() });
 }
 
-zfn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
+zfn udp_server(fd: c_int, ip: c.ConstStr, port: u16) void {
     const fdobj = EvLoop.Fd.new(fd);
     defer fdobj.free();
 
@@ -305,13 +304,13 @@ zfn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
                 qmsg.unref();
         }
 
-        var src_addr: cc.SockAddr = undefined;
+        var src_addr: c.SockAddr = undefined;
         const res = zcall g.evloop.read_udp(fdobj, qmsg.buf(), &src_addr);
         const len = res orelse {
-            log.warn(@src(), "recvfrom(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, cc.to_uint(port), cc.errno() });
+            log.warn(@src(), "recvfrom(fd:%d, %s#%u) failed: (%d) %m", .{ fd, ip, c.to_uint(port), c.errno() });
             continue;
         };
-        qmsg.len = cc.to_u16(len);
+        qmsg.len = c.to_u16(len);
 
         on_query(qmsg, fdobj, &src_addr, .{ .from = .udp });
     }
@@ -320,45 +319,45 @@ zfn udp_server(fd: c_int, ip: cc.ConstStr, port: u16) void {
 // =========================================================================
 
 comptime {
-    // @compileLog("sizeof(cc.ConstStr):", @sizeOf(cc.ConstStr), "alignof(cc.ConstStr):", @alignOf(cc.ConstStr));
+    // @compileLog("sizeof(c.ConstStr):", @sizeOf(c.ConstStr), "alignof(c.ConstStr):", @alignOf(c.ConstStr));
     // @compileLog("sizeof(Tag):", @sizeOf(Tag), "alignof(Tag):", @alignOf(Tag));
-    // @compileLog("sizeof(cc.IpStrBuf):", @sizeOf(cc.IpStrBuf), "alignof(cc.IpStrBuf):", @alignOf(cc.IpStrBuf));
+    // @compileLog("sizeof(c.IpStrBuf):", @sizeOf(c.IpStrBuf), "alignof(c.IpStrBuf):", @alignOf(c.IpStrBuf));
 }
 
 const QueryLog = struct {
-    name: cc.ConstStr,
+    name: c.ConstStr,
     src_port: u16,
     id: u16,
     qtype: u16,
     tag: Tag,
-    src_ip: cc.IpStrBuf,
+    src_ip: c.IpStrBuf,
 
     pub noinline fn query(self: *const QueryLog) void {
         log.info(
             @src(),
             "query(id:%u, tag:%s, qtype:%u, '%s') from %s#%u",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, &self.src_ip, cc.to_uint(self.src_port) },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, &self.src_ip, c.to_uint(self.src_port) },
         );
     }
 
-    pub noinline fn noaaaa(self: *const QueryLog, rule: cc.ConstStr) void {
+    pub noinline fn noaaaa(self: *const QueryLog, rule: c.ConstStr) void {
         log.info(
             @src(),
             "query(id:%u, tag:%s, qtype:AAAA, '%s') filtered by rule: %s",
-            .{ cc.to_uint(self.id), self.tag.name(), self.name, rule },
+            .{ c.to_uint(self.id), self.tag.name(), self.name, rule },
         );
     }
 
     pub noinline fn filter(self: *const QueryLog, rule: enum { tag_null, qtype }) void {
         var buf: [20]u8 = undefined;
-        const rule_str: cc.ConstStr = switch (rule) {
+        const rule_str: c.ConstStr = switch (rule) {
             .tag_null => "tag:null",
-            .qtype => cc.snprintf(&buf, "qtype:%u", .{cc.to_uint(self.qtype)}).ptr,
+            .qtype => c.snprintf(&buf, "qtype:%u", .{c.to_uint(self.qtype)}).ptr,
         };
         log.info(
             @src(),
             "query(id:%u, tag:%s, qtype:%u, '%s') filtered by rule: %s",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, rule_str },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, rule_str },
         );
     }
 
@@ -366,7 +365,7 @@ const QueryLog = struct {
         log.info(
             @src(),
             "local_rr(id:%u, tag:%s, qtype:%u, '%s') answer_n:%u size:%zu",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, cc.to_uint(answer_n), answer_sz },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, c.to_uint(answer_n), answer_sz },
         );
     }
 
@@ -374,7 +373,7 @@ const QueryLog = struct {
         log.info(
             @src(),
             "hit cache(id:%u, tag:%s, qtype:%u, '%s') size:%zu ttl:%ld",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, cache_msg.len, cc.to_long(ttl) },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, cache_msg.len, c.to_long(ttl) },
         );
     }
 
@@ -382,22 +381,22 @@ const QueryLog = struct {
         log.info(
             @src(),
             "refresh cache(id:%u, tag:%s, qtype:%u, '%s') ttl:%ld",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, cc.to_long(ttl) },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, c.to_long(ttl) },
         );
     }
 
-    pub noinline fn add_ip(self: *const QueryLog, setnames: cc.ConstStr) void {
+    pub noinline fn add_ip(self: *const QueryLog, setnames: c.ConstStr) void {
         log.info(
             @src(),
             "add answer_ip(id:%u, tag:%s, qtype:%u, '%s') to %s",
-            .{ cc.to_uint(self.id), self.tag.name(), cc.to_uint(self.qtype), self.name, setnames },
+            .{ c.to_uint(self.id), self.tag.name(), c.to_uint(self.qtype), self.name, setnames },
         );
     }
 
     pub noinline fn forward(self: *const QueryLog, q: *const Query, to_tag: Tag) void {
         const from = q.flags.get_from_str();
 
-        const to: cc.ConstStr = switch (to_tag) {
+        const to: c.ConstStr = switch (to_tag) {
             .chn => "china",
             .gfw => "trust",
             else => to_tag.name(),
@@ -406,13 +405,13 @@ const QueryLog = struct {
         log.info(
             @src(),
             "forward query(qid:%u, from:%s, '%s') to %s group",
-            .{ cc.to_uint(q.qid), from, self.name, to },
+            .{ c.to_uint(q.qid), from, self.name, to },
         );
     }
 };
 
 /// non-suspending
-fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qflags: Query.Flags) void {
+fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const c.SockAddr, in_qflags: Query.Flags) void {
     const msg = qmsg.msg();
     var qflags = in_qflags;
 
@@ -421,10 +420,10 @@ fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qf
     var qnamelen: c_int = undefined;
 
     if (!dns.check_query(msg, p_ascii_namebuf, &qnamelen)) {
-        var src_ip: cc.IpStrBuf = undefined;
+        var src_ip: c.IpStrBuf = undefined;
         var src_port: u16 = undefined;
         src_addr.to_text(&src_ip, &src_port);
-        log.warn(@src(), "dns.check_query(%s#%u) failed: invalid query msg", .{ &src_ip, cc.to_uint(src_port) });
+        log.warn(@src(), "dns.check_query(%s#%u) failed: invalid query msg", .{ &src_ip, c.to_uint(src_port) });
         return send_reply_bad(msg, fdobj, src_addr, qflags); // make the requester happy
     }
 
@@ -448,7 +447,7 @@ fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qf
 
     const bufsz = switch (qflags.from) {
         .udp => dns.get_bufsz(msg, qnamelen),
-        .tcp => cc.to_u16(c.DNS_MSG_MAXSIZE),
+        .tcp => c.to_u16(c.DNS_MSG_MAXSIZE),
         .local => unreachable,
     };
 
@@ -477,7 +476,7 @@ fn on_query(qmsg: *RcMsg, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, in_qf
             qlog.local_rr(answer_n, answer.len);
 
         const len = dns.header_len() + dns.question_len(qnamelen) + answer.len;
-        const rmsg = cc.static_buf(len); // global static buffer
+        const rmsg = c.static_buf(len); // global static buffer
         dns.make_reply(rmsg, msg, qnamelen, answer, answer_n);
 
         return send_reply(rmsg, fdobj, src_addr, bufsz, id, qflags);
@@ -577,48 +576,48 @@ comptime {
 }
 
 const ReplyLog = struct {
-    name: cc.ConstStr,
-    url: cc.ConstStr,
+    name: c.ConstStr,
+    url: c.ConstStr,
     qid: u16,
     qtype: u16,
     tag: ?Tag,
 
     /// string literal
-    fn tag_name(self: *const ReplyLog) cc.ConstStr {
+    fn tag_name(self: *const ReplyLog) c.ConstStr {
         return if (self.tag) |tag| tag.name() else "(null)";
     }
 
-    pub noinline fn reply(self: *const ReplyLog, action: cc.ConstStr, alt_url: ?cc.ConstStr) void {
+    pub noinline fn reply(self: *const ReplyLog, action: c.ConstStr, alt_url: ?c.ConstStr) void {
         const url = alt_url orelse self.url;
         log.info(
             @src(),
             "reply(qid:%u, tag:%s, qtype:%u, '%s') from %s [%s]",
-            .{ cc.to_uint(self.qid), self.tag_name(), cc.to_uint(self.qtype), self.name, url, action },
+            .{ c.to_uint(self.qid), self.tag_name(), c.to_uint(self.qtype), self.name, url, action },
         );
     }
 
-    pub noinline fn add_ip(self: *const ReplyLog, setnames: cc.ConstStr) void {
+    pub noinline fn add_ip(self: *const ReplyLog, setnames: c.ConstStr) void {
         log.info(
             @src(),
             "add answer_ip(qid:%u, tag:%s, qtype:%u, '%s') to %s",
-            .{ cc.to_uint(self.qid), self.tag_name(), cc.to_uint(self.qtype), self.name, setnames },
+            .{ c.to_uint(self.qid), self.tag_name(), c.to_uint(self.qtype), self.name, setnames },
         );
     }
 
-    pub noinline fn noaaaa(self: *const ReplyLog, rule: cc.ConstStr) void {
+    pub noinline fn noaaaa(self: *const ReplyLog, rule: c.ConstStr) void {
         log.info(
             @src(),
             "reply(qid:%u, tag:%s, qtype:AAAA, '%s') filtered by rule: %s",
-            .{ cc.to_uint(self.qid), self.tag_name(), self.name, rule },
+            .{ c.to_uint(self.qid), self.tag_name(), self.name, rule },
         );
     }
 
     pub noinline fn china_noip(self: *const ReplyLog) void {
-        const action: cc.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
+        const action: c.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
         log.info(
             @src(),
             "reply(qid:%u, tag:%s, qtype:%u, '%s') has no answer ip [%s]",
-            .{ cc.to_uint(self.qid), self.tag_name(), cc.to_uint(self.qtype), self.name, action },
+            .{ c.to_uint(self.qid), self.tag_name(), c.to_uint(self.qtype), self.name, action },
         );
     }
 
@@ -626,7 +625,7 @@ const ReplyLog = struct {
         log.info(
             @src(),
             "add cache(qid:%u, tag:%s, qtype:%u, '%s') size:%zu ttl:%ld",
-            .{ cc.to_uint(self.qid), self.tag_name(), cc.to_uint(self.qtype), self.name, sz, cc.to_long(ttl) },
+            .{ c.to_uint(self.qid), self.tag_name(), c.to_uint(self.qtype), self.name, sz, c.to_long(ttl) },
         );
     }
 };
@@ -778,15 +777,15 @@ pub fn on_reply(rmsg: *RcMsg, upstream: *const Upstream) void {
 // =========================================================================
 
 /// [sync && non-suspending]
-fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, bufsz: u16, id: c.be16, qflags: Query.Flags) void {
-    var iovec = [_]cc.iovec_t{
+fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const c.SockAddr, bufsz: u16, id: c.be16, qflags: Query.Flags) void {
+    var iovec = [_]c.iovec_t{
         undefined, // for tcp (length field)
         .{
-            .iov_base = std.mem.asBytes(&cc.to_u16(id)),
+            .iov_base = std.mem.asBytes(&c.to_u16(id)),
             .iov_len = 2,
         },
         .{
-            .iov_base = cc.remove_const(msg[2..].ptr),
+            .iov_base = c.remove_const(msg[2..].ptr),
             .iov_len = msg[2..].len,
         },
     };
@@ -800,17 +799,17 @@ fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, 
                     .iov_len = tc_msg[2..].len,
                 };
             }
-            const msghdr = cc.msghdr_t{
-                .msg_name = cc.remove_const(src_addr),
+            const msghdr = c.msghdr_t{
+                .msg_name = c.remove_const(src_addr),
                 .msg_namelen = src_addr.len(),
                 .msg_iov = iovec[1..],
                 .msg_iovlen = iovec[1..].len,
             };
-            _ = cc.sendmsg(fdobj.fd, &msghdr, 0);
+            _ = c.sendmsg(fdobj.fd, &msghdr, 0);
         },
         .tcp => {
             iovec[0] = .{
-                .iov_base = std.mem.asBytes(&cc.htons(cc.to_u16(msg.len))),
+                .iov_base = std.mem.asBytes(&c.htons(c.to_u16(msg.len))),
                 .iov_len = 2,
             };
             _tcp_sender.send(fdobj, &iovec);
@@ -820,18 +819,18 @@ fn send_reply(msg: []const u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, 
 }
 
 /// [sync && non-suspending] for bad query msg
-fn send_reply_bad(msg: []u8, fdobj: *EvLoop.Fd, src_addr: *const cc.SockAddr, qflags: Query.Flags) void {
+fn send_reply_bad(msg: []u8, fdobj: *EvLoop.Fd, src_addr: *const c.SockAddr, qflags: Query.Flags) void {
     if (msg.len >= dns.header_len())
         _ = dns.empty_reply(msg, 0);
 
     switch (qflags.from) {
         .udp => {
-            _ = cc.sendto(fdobj.fd, msg, 0, src_addr);
+            _ = c.sendto(fdobj.fd, msg, 0, src_addr);
         },
         .tcp => {
-            var iovec = [_]cc.iovec_t{
+            var iovec = [_]c.iovec_t{
                 .{
-                    .iov_base = std.mem.asBytes(&cc.htons(cc.to_u16(msg.len))),
+                    .iov_base = std.mem.asBytes(&c.htons(c.to_u16(msg.len))),
                     .iov_len = 2,
                 },
                 .{
@@ -868,7 +867,7 @@ const TcpSender = struct {
     const Task = struct {
         fdobj: *EvLoop.Fd, // raw_ptr (sync_ctx) | referenced (async_ctx)
         data: union(enum) {
-            iovec: []cc.iovec_t, // raw_ptr (sync_ctx)
+            iovec: []c.iovec_t, // raw_ptr (sync_ctx)
             bytes: []const u8, // copied (async_ctx)
         },
 
@@ -879,7 +878,7 @@ const TcpSender = struct {
         pub fn ref(self: *Task) void {
             assert(self.in_sync_ctx());
             _ = self.fdobj.ref();
-            const bytes = cc.iovec_dupe(self.data.iovec);
+            const bytes = c.iovec_dupe(self.data.iovec);
             self.data = .{ .bytes = bytes };
         }
 
@@ -908,10 +907,10 @@ const TcpSender = struct {
             var logging = false;
 
             if (task.in_sync_ctx()) {
-                const total = cc.iovec_len(task.data.iovec);
+                const total = c.iovec_len(task.data.iovec);
 
                 // try sending it directly (non-blocking)
-                const sent = cc.writev(task.fdobj.fd, task.data.iovec) orelse switch (cc.errno()) {
+                const sent = c.writev(task.fdobj.fd, task.data.iovec) orelse switch (c.errno()) {
                     c.EAGAIN => 0,
                     else => {
                         on_error(task.fdobj);
@@ -924,7 +923,7 @@ const TcpSender = struct {
 
                 // very unfortunately
                 assert(sent < total);
-                cc.iovec_skip(&task.data.iovec, sent);
+                c.iovec_skip(&task.data.iovec, sent);
 
                 task.ref();
 
@@ -946,7 +945,7 @@ const TcpSender = struct {
                 log.warn(
                     src,
                     "send(fd:%d, bytes:%zu, time:%llu) blocking end",
-                    .{ task.fdobj.fd, task.data.bytes.len, cc.to_ulonglong(g.evloop.time - self.sending_time) },
+                    .{ task.fdobj.fd, task.data.bytes.len, c.to_ulonglong(g.evloop.time - self.sending_time) },
                 );
 
             self.sending_time = 0;
@@ -957,7 +956,7 @@ const TcpSender = struct {
     }
 
     fn on_error(fdobj: *const EvLoop.Fd) void {
-        log.warn(@src(), "send(fd:%d) failed: (%d) %m", .{ fdobj.fd, cc.errno() });
+        log.warn(@src(), "send(fd:%d) failed: (%d) %m", .{ fdobj.fd, c.errno() });
     }
 
     pub fn get_deadline(self: *const TcpSender) ?u64 {
@@ -987,7 +986,7 @@ const TcpSender = struct {
         }
     }
 
-    pub fn send(self: *TcpSender, fdobj: *EvLoop.Fd, iovec: []cc.iovec_t) void {
+    pub fn send(self: *TcpSender, fdobj: *EvLoop.Fd, iovec: []c.iovec_t) void {
         if (self.pop_task) |task| {
             assert(self.list.is_empty());
             self.pending_task = .{
@@ -1034,14 +1033,14 @@ pub fn check_timeout(timer: *EvLoop.Timer) void {
 
 // =========================================================================
 
-noinline fn do_start(ip: cc.ConstStr, port: u16, socktype: net.SockType) void {
-    const err_op: cc.ConstStr = e: {
-        const addr = cc.SockAddr.from_text(ip, port);
+noinline fn do_start(ip: c.ConstStr, port: u16, socktype: net.SockType) void {
+    const err_op: c.ConstStr = e: {
+        const addr = c.SockAddr.from_text(ip, port);
         const fd = net.new_listen_sock(addr.family(), socktype) orelse break :e "socket";
-        cc.bind(fd, &addr) orelse break :e "bind";
+        c.bind(fd, &addr) orelse break :e "bind";
         switch (socktype) {
             .tcp => {
-                cc.listen(fd, 1024) orelse break :e "listen";
+                c.listen(fd, 1024) orelse break :e "listen";
                 _ = @spawn(g.allocator, tcp_listener, .{ fd, ip, port }) catch unreachable;
             },
             .udp => {
@@ -1055,9 +1054,9 @@ noinline fn do_start(ip: cc.ConstStr, port: u16, socktype: net.SockType) void {
     log.err(
         @src(),
         "%s(%s, %s#%u) failed: (%d) %m",
-        .{ err_op, socktype.str(), ip, cc.to_uint(port), cc.errno() },
+        .{ err_op, socktype.str(), ip, c.to_uint(port), c.errno() },
     );
-    cc.exit(1);
+    c.exit(1);
 }
 
 pub fn start() void {

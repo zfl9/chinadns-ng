@@ -1,14 +1,13 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const dns = @import("dns.zig");
 const Node = @import("Node.zig");
 const CacheMsg = @import("CacheMsg.zig");
 const cache_ignore = @import("cache_ignore.zig");
 const log = @import("log.zig");
 const assert = std.debug.assert;
-const Bytes = cc.Bytes;
+const Bytes = c.Bytes;
 
 /// LRU
 var _list: Node = undefined;
@@ -33,7 +32,7 @@ const map = opaque {
 
         var p: *?*CacheMsg = &_buckets[idx];
         while (p.*) |cur| : (p = &cur.next) {
-            if (cur.hashv == hashv and cc.memeql(cur.question(), question)) {
+            if (cur.hashv == hashv and c.memeql(cur.question(), question)) {
                 // move to head (easy to del it)
                 if (cur != _buckets[idx]) {
                     p.* = cur.next;
@@ -137,7 +136,7 @@ pub fn get(
         return null;
 
     const question = dns.question(qmsg, qnamelen);
-    const hashv = cc.calc_hashv(question);
+    const hashv = c.calc_hashv(question);
     const cache_msg = map.get(question, hashv) orelse return null;
 
     // update ttl
@@ -178,7 +177,7 @@ pub fn add(msg: []u8, qnamelen: c_int, p_ttl: *i32) bool {
 
     const cache_msg = b: {
         const question = dns.question(msg, qnamelen);
-        const hashv = cc.calc_hashv(question);
+        const hashv = c.calc_hashv(question);
         if (map.get(question, hashv)) |old| {
             // avoid duplicate add
             const old_ttl = old.get_ttl();
@@ -207,12 +206,12 @@ pub fn load() void {
     const src = @src();
     const path = g.cache_db orelse return;
 
-    const mem = cc.mmap_file(path) orelse {
-        if (cc.errno() != c.ENOENT)
-            log.warn(src, "open(%s): (%d) %m", .{ path, cc.errno() });
+    const mem = c.mmap_file(path) orelse {
+        if (c.errno() != c.ENOENT)
+            log.warn(src, "open(%s): (%d) %m", .{ path, c.errno() });
         return;
     };
-    defer _ = cc.munmap(mem);
+    defer _ = c.munmap(mem);
 
     var data = mem;
     while (CacheMsg.load(&data)) |cache_msg| {
@@ -239,12 +238,12 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
 
     var count: usize = 0;
 
-    const file = cc.fopen(path, "wb") orelse {
-        log.warn(src, "fopen(%s) failed: (%d) %m", .{ path, cc.errno() });
+    const file = c.fopen(path, "wb") orelse {
+        log.warn(src, "fopen(%s) failed: (%d) %m", .{ path, c.errno() });
         return;
     };
     defer {
-        _ = cc.fclose(file);
+        _ = c.fclose(file);
         log.info(src, "%zu entries to %s", .{ count, path });
     }
 

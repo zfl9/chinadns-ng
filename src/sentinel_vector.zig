@@ -1,4 +1,4 @@
-const cc = @import("cc.zig");
+const c = @import("c.zig");
 const g = @import("g.zig");
 
 // ==========================================

@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const opt = @import("opt.zig");
 const dns = @import("dns.zig");
 const assert = std.debug.assert;
@@ -31,11 +30,11 @@ const Records = struct {
 
         const rr = &rrset[new_n - 1];
         rr.* = .{
-            .name = cc.htons((0b11 << 14) + dns.header_len()),
-            .type = cc.htons(if (is_ipv4) c.DNS_TYPE_A else c.DNS_TYPE_AAAA),
-            .class = cc.htons(c.DNS_CLASS_IN),
+            .name = c.htons((0b11 << 14) + dns.header_len()),
+            .type = c.htons(if (is_ipv4) c.DNS_TYPE_A else c.DNS_TYPE_AAAA),
+            .class = c.htons(c.DNS_CLASS_IN),
             .ttl = 0,
-            .datalen = cc.htons(if (is_ipv4) c.IPV4_LEN else c.IPV6_LEN),
+            .datalen = c.htons(if (is_ipv4) c.IPV4_LEN else c.IPV6_LEN),
             .data = undefined,
         };
         @memcpy(rr.data[0..], net_ip);
@@ -76,11 +75,11 @@ comptime {
 pub fn read_hosts(path: []const u8) ?void {
     const src = @src();
 
-    const mem = cc.mmap_file(cc.to_cstr(path)) orelse {
+    const mem = c.mmap_file(c.to_cstr(path)) orelse {
         opt.printf(src, "open file: %m", .{});
         return null;
     };
-    defer _ = cc.munmap(mem);
+    defer _ = c.munmap(mem);
 
     var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |raw_line| {
@@ -120,8 +119,8 @@ pub noinline fn add_ip(ascii_name: []const u8, str_ip: []const u8) ?void {
         res.value_ptr.* = .{};
     }
 
-    var ip_buf: cc.IpNetBuf = undefined;
-    const net_ip = cc.ip_to_net(cc.to_cstr(str_ip), &ip_buf) orelse {
+    var ip_buf: c.IpNetBuf = undefined;
+    const net_ip = c.ip_to_net(c.to_cstr(str_ip), &ip_buf) orelse {
         opt.print(src, "invalid ip", str_ip);
         return null;
     };
@@ -141,11 +140,11 @@ pub fn find_answer(msg: []const u8, qnamelen: c_int, p_answer_n: *u16) ?[]const 
 
     switch (qtype) {
         c.DNS_TYPE_A => {
-            p_answer_n.* = cc.to_u16(records.ipv4.len);
+            p_answer_n.* = c.to_u16(records.ipv4.len);
             return std.mem.sliceAsBytes(records.ipv4);
         },
         c.DNS_TYPE_AAAA => {
-            p_answer_n.* = cc.to_u16(records.ipv6.len);
+            p_answer_n.* = c.to_u16(records.ipv6.len);
             return std.mem.sliceAsBytes(records.ipv6);
         },
         else => unreachable,

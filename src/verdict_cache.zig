@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const dns = @import("dns.zig");
 const log = @import("log.zig");
 const str2int = @import("str2int.zig");
@@ -44,7 +43,7 @@ fn new_key(qname: []const u8, gop_res: *const GetOrPutResult) []const u8 {
         var it = _map.keyIterator();
         while (it.next()) |key_ptr| {
             if (key_ptr != gop_res.key_ptr) {
-                const removed_qname = cc.remove_const(key_ptr.*);
+                const removed_qname = c.remove_const(key_ptr.*);
 
                 _map.removeByPtr(key_ptr);
                 assert(_map.count() == g.verdict_cache_size);
@@ -75,17 +74,17 @@ pub fn load() void {
     const src = @src();
     const path = g.verdict_cache_db orelse return;
 
-    const mem = cc.mmap_file(path) orelse {
-        if (cc.errno() != c.ENOENT)
-            log.warn(src, "open(%s): (%d) %m", .{ path, cc.errno() });
+    const mem = c.mmap_file(path) orelse {
+        if (c.errno() != c.ENOENT)
+            log.warn(src, "open(%s): (%d) %m", .{ path, c.errno() });
         return;
     };
-    defer _ = cc.munmap(mem);
+    defer _ = c.munmap(mem);
 
     var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |line| {
-        var err: ?cc.ConstStr = null;
-        defer if (err) |e| log.warn(src, "%s: %.*s", .{ e, cc.to_int(line.len), line.ptr });
+        var err: ?c.ConstStr = null;
+        defer if (err) |e| log.warn(src, "%s: %.*s", .{ e, c.to_int(line.len), line.ptr });
 
         // is_china_domain(1/0) domain_name(ascii_format)
         var it = std.mem.tokenizeAny(u8, line, " \t\r");
@@ -121,7 +120,7 @@ pub fn load() void {
         if (_map.count() >= g.verdict_cache_size) break;
     }
 
-    log.info(src, "%zu entries from %s", .{ cc.to_usize(_map.count()), path });
+    log.info(src, "%zu entries from %s", .{ c.to_usize(_map.count()), path });
 }
 
 /// dump to db file
@@ -138,12 +137,12 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
 
     var count: usize = 0;
 
-    const file = cc.fopen(path, "wb") orelse {
-        log.warn(src, "fopen(%s) failed: (%d) %m", .{ path, cc.errno() });
+    const file = c.fopen(path, "wb") orelse {
+        log.warn(src, "fopen(%s) failed: (%d) %m", .{ path, c.errno() });
         return;
     };
     defer {
-        _ = cc.fclose(file);
+        _ = c.fclose(file);
         log.info(src, "%zu entries to %s", .{ count, path });
     }
 
@@ -167,7 +166,7 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
             continue; // bad format
 
         // is_china_domain(1/0) domain_name(ascii_format)
-        cc.fprintf(file, "%u %s\n", .{ cc.to_uint(@intFromBool(is_china_domain)), &ascii });
+        c.fprintf(file, "%u %s\n", .{ c.to_uint(@intFromBool(is_china_domain)), &ascii });
 
         count += 1;
     }

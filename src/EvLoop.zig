@@ -3,12 +3,11 @@ const root = @import("root");
 const build_opts = @import("build_opts");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const log = @import("log.zig");
 const net = @import("net.zig");
 const Rc = @import("Rc.zig");
 const assert = std.debug.assert;
-const Ptr = cc.Ptr;
+const Ptr = c.Ptr;
 
 // =============================================================
 
@@ -88,7 +87,7 @@ pub const Fd = struct {
         assert(self.write_task == null);
 
         g.evloop.on_close_fd(self);
-        _ = cc.close(self.fd);
+        _ = c.close(self.fd);
 
         g.allocator.destroy(self);
 
@@ -142,7 +141,7 @@ pub const Fd = struct {
     /// return `true` if aborted and set errno to `ECANCELED`
     pub fn is_aborted(self: *const Fd) bool {
         if (self.aborted) {
-            cc.set_errno(c.ECANCELED);
+            c.set_errno(c.ECANCELED);
             return true;
         }
         return false;
@@ -215,7 +214,7 @@ const Ev = opaque {
     }
 
     pub inline fn get_fdobj(self: *const Ev) *Fd {
-        return cc.ptrcast(*Fd, c.epev_get_ptrdata(self));
+        return c.ptrcast(*Fd, c.epev_get_ptrdata(self));
     }
 
     pub inline fn set_events(self: *Ev, events: u32) void {
@@ -230,27 +229,27 @@ const Ev = opaque {
 // =============================================================
 
 pub noinline fn init() EvLoop {
-    const epfd = cc.epoll_create1(c.EPOLL_CLOEXEC) orelse {
-        log.err(@src(), "epoll_create() failed: (%d) %m", .{cc.errno()});
-        cc.exit(1);
+    const epfd = c.epoll_create1(c.EPOLL_CLOEXEC) orelse {
+        log.err(@src(), "epoll_create() failed: (%d) %m", .{c.errno()});
+        c.exit(1);
     };
     return .{
         .epfd = epfd,
-        .time = cc.monotime(),
+        .time = c.monotime(),
     };
 }
 
 /// return true if ok (internal api)
 noinline fn ev_ctl(self: *EvLoop, op: c_int, fd: c_int, ev: ?*Ev) bool {
-    cc.epoll_ctl(self.epfd, op, fd, ev) orelse {
+    c.epoll_ctl(self.epfd, op, fd, ev) orelse {
         const op_name = switch (op) {
             c.EPOLL_CTL_ADD => "ADD",
             c.EPOLL_CTL_MOD => "MOD",
             c.EPOLL_CTL_DEL => "DEL",
             else => unreachable,
         };
-        const events = if (ev) |e| cc.to_ulong(e.get_events()) else 0;
-        log.err(@src(), "epoll_ctl(%d, %s, %d, events:%lu) failed: (%d) %m", .{ self.epfd, op_name, fd, events, cc.errno() });
+        const events = if (ev) |e| c.to_ulong(e.get_events()) else 0;
+        log.err(@src(), "epoll_ctl(%d, %s, %d, events:%lu) failed: (%d) %m", .{ self.epfd, op_name, fd, events, c.errno() });
         return false;
     };
     return true;
@@ -365,7 +364,7 @@ pub const Timer = struct {
     /// for epoll_wait
     pub fn get_timeout(self: *const Timer) c_int {
         if (self.timeout) |timeout|
-            return cc.to_int(timeout);
+            return c.to_int(timeout);
         return -1;
     }
 };
@@ -374,7 +373,7 @@ pub fn run(self: *EvLoop) void {
     var evs: Ev.Array(100) = undefined;
 
     while (true) {
-        self.time = cc.monotime();
+        self.time = c.monotime();
 
         // handling timeout events and get the next interval
         var timer: Timer = .{};
@@ -387,11 +386,11 @@ pub fn run(self: *EvLoop) void {
         self.apply_change();
 
         // waiting for I/O events
-        const n = cc.epoll_wait(self.epfd, evs.at(0), cc.to_int(evs.len()), timer.get_timeout()) orelse switch (cc.errno()) {
+        const n = c.epoll_wait(self.epfd, evs.at(0), c.to_int(evs.len()), timer.get_timeout()) orelse switch (c.errno()) {
             c.EINTR => -1,
             else => {
-                log.err(@src(), "epoll_wait(%d) failed: (%d) %m", .{ self.epfd, cc.errno() });
-                cc.exit(1);
+                log.err(@src(), "epoll_wait(%d) failed: (%d) %m", .{ self.epfd, c.errno() });
+                c.exit(1);
             },
         };
 
@@ -399,9 +398,9 @@ pub fn run(self: *EvLoop) void {
         var i: c_int = 0;
         while (i < n) : (i += 1) {
             if (@mod(i, 10) == 0)
-                self.time = cc.monotime();
+                self.time = c.monotime();
 
-            const ev = evs.at(cc.to_usize(i));
+            const ev = evs.at(c.to_usize(i));
 
             const revents = ev.get_events();
             const fdobj = ev.get_fdobj();
@@ -455,9 +454,9 @@ pub zfn wait_writable(self: *EvLoop, fdobj: *Fd) ?void {
         return null;
 }
 
-pub zfn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
-    cc.connect(fdobj.fd, addr) orelse {
-        if (cc.errno() != c.EINPROGRESS)
+pub zfn connect(self: *EvLoop, fdobj: *Fd, addr: *const c.SockAddr) ?void {
+    c.connect(fdobj.fd, addr) orelse {
+        if (c.errno() != c.EINPROGRESS)
             return null;
 
         self.add_listener(fdobj, .write, @task());
@@ -469,7 +468,7 @@ pub zfn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
 
         if (net.getsockopt_int(fdobj.fd, c.SOL_SOCKET, c.SO_ERROR, "SO_ERROR")) |err| {
             if (err == 0) return;
-            cc.set_errno(err);
+            c.set_errno(err);
             return null;
         } else {
             // getsockopt failed
@@ -478,10 +477,10 @@ pub zfn connect(self: *EvLoop, fdobj: *Fd, addr: *const cc.SockAddr) ?void {
     };
 }
 
-pub zfn accept(self: *EvLoop, fdobj: *Fd, src_addr: ?*cc.SockAddr) ?c_int {
+pub zfn accept(self: *EvLoop, fdobj: *Fd, src_addr: ?*c.SockAddr) ?c_int {
     while (!fdobj.is_aborted()) {
-        return cc.accept4(fdobj.fd, src_addr, c.SOCK_NONBLOCK | c.SOCK_CLOEXEC) orelse {
-            if (cc.errno() != c.EAGAIN)
+        return c.accept4(fdobj.fd, src_addr, c.SOCK_NONBLOCK | c.SOCK_CLOEXEC) orelse {
+            if (c.errno() != c.EAGAIN)
                 return null;
 
             self.add_listener(fdobj, .read, @task());
@@ -503,12 +502,12 @@ pub zfn read(self: *EvLoop, fdobj: *Fd, buf: []u8) ReadErr!void {
         if (fdobj.is_aborted())
             return ReadErr.errno; // ECANCELED
 
-        if (cc.read(fdobj.fd, buf[nread..])) |n| {
+        if (c.read(fdobj.fd, buf[nread..])) |n| {
             if (n == 0)
                 return ReadErr.eof;
             nread += n;
         } else {
-            if (cc.errno() != c.EAGAIN)
+            if (c.errno() != c.EAGAIN)
                 return ReadErr.errno;
         }
 
@@ -521,10 +520,10 @@ pub zfn read(self: *EvLoop, fdobj: *Fd, buf: []u8) ReadErr!void {
     }
 }
 
-pub zfn read_udp(self: *EvLoop, fdobj: *Fd, buf: []u8, src_addr: ?*cc.SockAddr) ?usize {
+pub zfn read_udp(self: *EvLoop, fdobj: *Fd, buf: []u8, src_addr: ?*c.SockAddr) ?usize {
     while (!fdobj.is_aborted()) {
-        return cc.recvfrom(fdobj.fd, buf, 0, src_addr) orelse {
-            if (cc.errno() != c.EAGAIN)
+        return c.recvfrom(fdobj.fd, buf, 0, src_addr) orelse {
+            if (c.errno() != c.EAGAIN)
                 return null;
 
             self.add_listener(fdobj, .read, @task());
@@ -543,10 +542,10 @@ pub zfn write(self: *EvLoop, fdobj: *Fd, data: []const u8) ?void {
         if (fdobj.is_aborted())
             return null;
 
-        if (cc.send(fdobj.fd, data[nsend..], 0)) |n| {
+        if (c.send(fdobj.fd, data[nsend..], 0)) |n| {
             nsend += n;
         } else {
-            if (cc.errno() != c.EAGAIN)
+            if (c.errno() != c.EAGAIN)
                 return null;
         }
 
@@ -560,19 +559,19 @@ pub zfn write(self: *EvLoop, fdobj: *Fd, data: []const u8) ?void {
 }
 
 /// the `iovec` struct will be modified
-pub zfn writev(self: *EvLoop, fdobj: *Fd, in_iovec: []cc.iovec_t) ?void {
+pub zfn writev(self: *EvLoop, fdobj: *Fd, in_iovec: []c.iovec_t) ?void {
     var iovec = in_iovec;
-    var iovec_len = cc.iovec_len(iovec);
+    var iovec_len = c.iovec_len(iovec);
 
     while (iovec_len > 0) {
         if (fdobj.is_aborted())
             return null;
 
-        if (cc.writev(fdobj.fd, iovec)) |n| {
+        if (c.writev(fdobj.fd, iovec)) |n| {
             iovec_len -= n;
-            cc.iovec_skip(&iovec, n);
+            c.iovec_skip(&iovec, n);
         } else {
-            if (cc.errno() != c.EAGAIN)
+            if (c.errno() != c.EAGAIN)
                 return null;
         }
 

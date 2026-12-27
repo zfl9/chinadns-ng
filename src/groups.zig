@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const log = @import("log.zig");
 const opt = @import("opt.zig");
 const dnl = @import("dnl.zig");
@@ -91,7 +90,7 @@ pub noinline fn add_ip6_filter(rules: ?[]const u8) ?void {
             if (std.mem.startsWith(u8, rule, "tag:")) {
                 // "tag:xxx@ip:xxx" | "tag:xxx"(ip:*)
                 const tag_name_end = std.mem.indexOfScalar(u8, rule, '@') orelse rule.len;
-                const tag_name = cc.to_cstr(rule[4..tag_name_end]);
+                const tag_name = c.to_cstr(rule[4..tag_name_end]);
                 const tag = Tag.from_name(tag_name) orelse {
                     opt.print(@src(), "invalid tag", rule[0..tag_name_end]);
                     return null;
@@ -119,7 +118,7 @@ pub noinline fn add_ip6_filter(rules: ?[]const u8) ?void {
 pub fn on_start() void {
     const src = @src();
 
-    const err: struct { tag: Tag, msg: cc.ConstStr } = e: {
+    const err: struct { tag: Tag, msg: c.ConstStr } = e: {
         var tag_to_filenames = [_]dnl.filenames_t{null} ** (c.TAG__MAX + 1);
         var has_tls_upstream = false;
 
@@ -178,7 +177,7 @@ pub fn on_start() void {
     // error handling
 
     log.err(src, "tag:%s %s", .{ err.tag.name(), err.msg });
-    cc.exit(1);
+    c.exit(1);
 }
 
 pub fn require_ip_test() bool {
@@ -192,7 +191,7 @@ pub fn require_ip_test() bool {
 // ========================================================
 
 pub fn @"test: dnl.c"() !void {
-    if (cc.getenv("DNL_TEST") != null) {
+    if (c.getenv("DNL_TEST") != null) {
         add_dnl(.chn, "res/chnlist.txt").?;
         add_dnl(.gfw, "res/gfwlist.txt").?;
         add_upstream(.chn, "223.5.5.5").?;

@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const Tag = @import("tag.zig").Tag;
 const testing = std.testing;
 

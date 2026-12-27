@@ -1,7 +1,7 @@
 //! global variables
 
 const std = @import("std");
-const cc = @import("cc.zig");
+const c = @import("c.zig");
 const ipset = @import("ipset.zig");
 const DynStr = @import("DynStr.zig");
 const StrList = @import("StrList.zig");
@@ -73,13 +73,13 @@ pub var cache_min_ttl: i32 = 0;
 pub var cache_max_ttl: i32 = 0;
 
 /// load/dump cache from/to this file
-pub var cache_db: ?cc.ConstStr = null;
+pub var cache_db: ?c.ConstStr = null;
 
 /// [tag:none] verdict cache size
 pub var verdict_cache_size: u16 = 0;
 
 /// load/dump verdict cache from/to this file
-pub var verdict_cache_db: ?cc.ConstStr = null;
+pub var verdict_cache_db: ?c.ConstStr = null;
 
 pub var evloop: EvLoop = undefined;
 

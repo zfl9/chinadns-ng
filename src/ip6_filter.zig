@@ -1,6 +1,6 @@
 const std = @import("std");
+const c = @import("c.zig");
 const g = @import("g.zig");
-const cc = @import("cc.zig");
 const dns = @import("dns.zig");
 const opt = @import("opt.zig");
 
@@ -30,7 +30,7 @@ pub const IP6Filter = packed struct {
     }
 
     /// `null` means no filter
-    pub fn rule_desc(filter: IP6Filter) ?cc.ConstStr {
+    pub fn rule_desc(filter: IP6Filter) ?c.ConstStr {
         if (filter.china_ip and filter.non_china_ip)
             return "all_query";
         if (filter.china_ip)

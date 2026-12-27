@@ -2,7 +2,6 @@ const std = @import("std");
 const build_opts = @import("build_opts");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const opt = @import("opt.zig");
 const net = @import("net.zig");
 const dns = @import("dns.zig");
@@ -21,7 +20,7 @@ comptime {
     // @compileLog("sizeof(Upstream):", @sizeOf(Upstream), "alignof(Upstream):", @alignOf(Upstream));
     // @compileLog("sizeof([]const u8):", @sizeOf([]const u8), "alignof([]const u8):", @alignOf([]const u8));
     // @compileLog("sizeof([:0]const u8):", @sizeOf([:0]const u8), "alignof([:0]const u8):", @alignOf([:0]const u8));
-    // @compileLog("sizeof(cc.SockAddr):", @sizeOf(cc.SockAddr), "alignof(cc.SockAddr):", @alignOf(cc.SockAddr));
+    // @compileLog("sizeof(c.SockAddr):", @sizeOf(c.SockAddr), "alignof(c.SockAddr):", @alignOf(c.SockAddr));
     // @compileLog("sizeof(Proto):", @sizeOf(Proto), "alignof(Proto):", @alignOf(Proto));
     // @compileLog("sizeof(UDP):", @sizeOf(UDP), "alignof(UDP):", @alignOf(UDP));
     // @compileLog("sizeof(TCP):", @sizeOf(TCP), "alignof(TCP):", @alignOf(TCP));
@@ -33,9 +32,9 @@ const Upstream = @This();
 session: ?*anyopaque = null, // `struct UDP` or `struct TCP`
 
 // config
-host: ?cc.ConstStr, // DoT SNI
-url: cc.ConstStr, // for printing
-addr: cc.SockAddr,
+host: ?c.ConstStr, // DoT SNI
+url: c.ConstStr, // for printing
+addr: c.SockAddr,
 count: ParamValue, // max queries per session (0 means no limit)
 life: ParamValue, // max lifetime(sec) per session (0 means no limit)
 proto: Proto,
@@ -48,30 +47,30 @@ const DEFAULT_LIFE: ParamValue = 10;
 // ======================================================
 
 /// for `Group.do_add` (at startup)
-fn eql(self: *const Upstream, proto: Proto, addr: *const cc.SockAddr, host: []const u8) bool {
+fn eql(self: *const Upstream, proto: Proto, addr: *const c.SockAddr, host: []const u8) bool {
     return self.proto == proto and
         self.addr.eql(addr) and
-        std.mem.eql(u8, cc.strslice_c(self.host orelse ""), host);
+        std.mem.eql(u8, c.strslice_c(self.host orelse ""), host);
 }
 
 /// for `Group.do_add` (at startup)
 fn init(
     tag: Tag,
     proto: Proto,
-    addr: *const cc.SockAddr,
+    addr: *const c.SockAddr,
     host: []const u8,
     ip: []const u8,
     port: u16,
     count: ParamValue,
     life: ParamValue,
 ) Upstream {
-    const dupe_host: ?cc.ConstStr = if (host.len > 0)
+    const dupe_host: ?c.ConstStr = if (host.len > 0)
         (g.allocator.dupeZ(u8, host) catch unreachable).ptr
     else
         null;
 
     var portbuf: [10]u8 = undefined;
-    const url = cc.to_cstr_x(&.{
+    const url = c.to_cstr_x(&.{
         // tcp://
         proto.to_str(),
         // host@
@@ -80,9 +79,9 @@ fn init(
         // ip
         ip,
         // #port
-        if (proto.is_std_port(port)) "" else cc.snprintf(&portbuf, "#%u", .{cc.to_uint(port)}),
+        if (proto.is_std_port(port)) "" else c.snprintf(&portbuf, "#%u", .{c.to_uint(port)}),
     });
-    const dupe_url = (g.allocator.dupeZ(u8, cc.strslice_c(url)) catch unreachable).ptr;
+    const dupe_url = (g.allocator.dupeZ(u8, c.strslice_c(url)) catch unreachable).ptr;
 
     return .{
         .tag = tag,
@@ -100,9 +99,9 @@ fn deinit(self: *const Upstream) void {
     assert(self.session == null);
 
     if (self.host) |host|
-        g.allocator.free(cc.strslice_c(host));
+        g.allocator.free(c.strslice_c(host));
 
-    g.allocator.free(cc.strslice_c(self.url));
+    g.allocator.free(c.strslice_c(self.url));
 }
 
 // ======================================================
@@ -127,7 +126,7 @@ fn tcp_session(self: *Upstream) ?*TCP {
 fn get_session(self: *Upstream, comptime T: type) ?*T {
     if (self.session == null)
         self.session = T.new(self);
-    return cc.ptrcast(?*T, self.session);
+    return c.ptrcast(?*T, self.session);
 }
 
 fn session_eql(self: *const Upstream, in_session: ?*const anyopaque) bool {
@@ -243,7 +242,7 @@ const UDP = struct {
 
     pub fn get_deadline(self: *const UDP) u64 {
         assert(!self.is_idle());
-        return self.query_time + cc.to_u64(g.upstream_timeout) * 1000;
+        return self.query_time + c.to_u64(g.upstream_timeout) * 1000;
     }
 
     /// [non-suspending]
@@ -262,14 +261,14 @@ const UDP = struct {
         }
 
         if (self.upstream.tag == .gfw and g.trustdns_packet_n > 1) {
-            var iov = [_]cc.iovec_t{
+            var iov = [_]c.iovec_t{
                 .{
                     .iov_base = qmsg.msg().ptr,
                     .iov_len = qmsg.len,
                 },
             };
 
-            var msgv: [g.TRUSTDNS_PACKET_MAX]cc.mmsghdr_t = undefined;
+            var msgv: [g.TRUSTDNS_PACKET_MAX]c.mmsghdr_t = undefined;
 
             msgv[0] = .{
                 .msg_hdr = .{
@@ -285,9 +284,9 @@ const UDP = struct {
             while (i < g.trustdns_packet_n) : (i += 1)
                 msgv[i] = msgv[0];
 
-            _ = cc.sendmmsg(self.fdobj.fd, &msgv, 0) orelse self.on_error("send");
+            _ = c.sendmmsg(self.fdobj.fd, &msgv, 0) orelse self.on_error("send");
         } else {
-            _ = cc.sendto(self.fdobj.fd, qmsg.msg(), 0, &self.upstream.addr) orelse self.on_error("send");
+            _ = c.sendto(self.fdobj.fd, qmsg.msg(), 0, &self.upstream.addr) orelse self.on_error("send");
         }
 
         self.session_node.on_work(self.is_idle());
@@ -313,7 +312,7 @@ const UDP = struct {
             return true;
 
         if ((self.upstream.count > 0 and self.query_count >= self.upstream.count) or
-            (self.upstream.life > 0 and g.evloop.time >= self.create_time + cc.to_u64(self.upstream.life) * 1000))
+            (self.upstream.life > 0 and g.evloop.time >= self.create_time + c.to_u64(self.upstream.life) * 1000))
         {
             self.upstream.session = null;
             return true;
@@ -341,7 +340,7 @@ const UDP = struct {
 
             const res = zcall g.evloop.read_udp(self.fdobj, rmsg.buf(), null);
             const len = res orelse return self.on_error("recv");
-            rmsg.len = cc.to_u16(len);
+            rmsg.len = c.to_u16(len);
 
             const prev_idle = self.is_idle();
 
@@ -365,9 +364,9 @@ const UDP = struct {
         }
     }
 
-    fn on_error(self: *const UDP, op: cc.ConstStr) void {
+    fn on_error(self: *const UDP, op: c.ConstStr) void {
         if (!self.fdobj.aborted)
-            log.warn(@src(), "%s(%s) failed: (%d) %m", .{ op, self.upstream.url, cc.errno() });
+            log.warn(@src(), "%s(%s) failed: (%d) %m", .{ op, self.upstream.url, c.errno() });
     }
 };
 
@@ -384,36 +383,36 @@ pub const TLS = struct {
     pub fn init() void {
         if (_ctx != null) return;
 
-        cc.SSL_library_init();
+        c.SSL_library_init();
 
-        const ctx = cc.SSL_CTX_new();
+        const ctx = c.SSL_CTX_new();
         _ctx = ctx;
 
         if (g.cert_verify) {
             const src = @src();
             if (g.ca_certs.is_null())
-                cc.SSL_CTX_load_sys_CA_certs(ctx) orelse {
+                c.SSL_CTX_load_sys_CA_certs(ctx) orelse {
                     log.err(src, "failed to load system CA certs, please provide --ca-certs", .{});
-                    cc.exit(1);
+                    c.exit(1);
                 }
             else
-                cc.SSL_CTX_load_CA_certs(ctx, g.ca_certs.cstr()) orelse {
+                c.SSL_CTX_load_CA_certs(ctx, g.ca_certs.cstr()) orelse {
                     log.err(src, "failed to load CA certs: %s", .{g.ca_certs.cstr()});
-                    cc.exit(1);
+                    c.exit(1);
                 };
         }
     }
 
-    pub fn new_ssl(self: *TLS, fd: c_int, host: ?cc.ConstStr) ?void {
+    pub fn new_ssl(self: *TLS, fd: c_int, host: ?c.ConstStr) ?void {
         assert(self.ssl == null);
 
-        const ssl = cc.SSL_new(_ctx.?);
+        const ssl = c.SSL_new(_ctx.?);
 
         var ok = false;
-        defer if (!ok) cc.SSL_free(ssl);
+        defer if (!ok) c.SSL_free(ssl);
 
-        cc.SSL_set_fd(ssl, fd) orelse return null;
-        cc.SSL_set_host(ssl, host, g.cert_verify) orelse return null;
+        c.SSL_set_fd(ssl, fd) orelse return null;
+        c.SSL_set_host(ssl, host, g.cert_verify) orelse return null;
 
         ok = true;
         self.ssl = ssl;
@@ -424,7 +423,7 @@ pub const TLS = struct {
         const ssl = self.ssl orelse return;
         self.ssl = null;
 
-        cc.SSL_free(ssl);
+        c.SSL_free(ssl);
     }
 };
 
@@ -585,7 +584,7 @@ const TCP = struct {
 
     pub fn get_deadline(self: *const TCP) u64 {
         assert(!self.is_idle());
-        return self.query_time + cc.to_u64(g.upstream_timeout) * 1000;
+        return self.query_time + c.to_u64(g.upstream_timeout) * 1000;
     }
 
     /// no outstanding queries
@@ -600,7 +599,7 @@ const TCP = struct {
             return true;
 
         if ((self.upstream.count > 0 and self.query_count >= self.upstream.count) or
-            (self.upstream.life > 0 and g.evloop.time >= self.create_time + cc.to_u64(self.upstream.life) * 1000))
+            (self.upstream.life > 0 and g.evloop.time >= self.create_time + c.to_u64(self.upstream.life) * 1000))
         {
             self.upstream.session = null;
             return true;
@@ -624,7 +623,7 @@ const TCP = struct {
         }
 
         if (self.pending_n >= PENDING_MAX) {
-            log.warn(@src(), "too many pending queries: %u", .{cc.to_uint(self.pending_n)});
+            log.warn(@src(), "too many pending queries: %u", .{c.to_uint(self.pending_n)});
             return;
         }
 
@@ -655,7 +654,7 @@ const TCP = struct {
             old.value.unref();
             self.pending_n -= 1;
             assert(self.pending_n > 0);
-            log.warn(@src(), "duplicated qid:%u to %s", .{ cc.to_uint(qid), self.upstream.url });
+            log.warn(@src(), "duplicated qid:%u to %s", .{ c.to_uint(qid), self.upstream.url });
         }
     }
 
@@ -666,7 +665,7 @@ const TCP = struct {
             self.pending_n -= 1;
             kv.value.unref();
         } else {
-            log.warn(@src(), "unexpected msg_id:%u from %s", .{ cc.to_uint(qid), self.upstream.url });
+            log.warn(@src(), "unexpected msg_id:%u from %s", .{ c.to_uint(qid), self.upstream.url });
         }
     }
 
@@ -783,9 +782,9 @@ const TCP = struct {
             if (len_res == null) return;
 
             // check the len
-            len = cc.ntohs(len);
+            len = c.ntohs(len);
             if (len < dns.header_len()) {
-                log.warn(@src(), "recv(%s) failed: invalid len:%u", .{ self.upstream.url, cc.to_uint(len) });
+                log.warn(@src(), "recv(%s) failed: invalid len:%u", .{ self.upstream.url, c.to_uint(len) });
                 return;
             }
 
@@ -824,7 +823,7 @@ const TCP = struct {
     }
 
     /// `errmsg`: null means strerror(errno)
-    fn on_error(self: *const TCP, op: cc.ConstStr, errmsg: ?cc.ConstStr) ?void {
+    fn on_error(self: *const TCP, op: c.ConstStr, errmsg: ?c.ConstStr) ?void {
         const src = @src();
 
         if (self.fdobj.?.aborted)
@@ -833,7 +832,7 @@ const TCP = struct {
         if (errmsg) |msg|
             log.warn(src, "%s(%s) failed: %s", .{ op, self.upstream.url, msg })
         else
-            log.warn(src, "%s(%s) failed: (%d) %m", .{ op, self.upstream.url, cc.errno() });
+            log.warn(src, "%s(%s) failed: (%d) %m", .{ op, self.upstream.url, c.errno() });
 
         return null;
     }
@@ -844,7 +843,7 @@ const TCP = struct {
 
     zfn connect(self: *TCP) ?void {
         // null means strerror(errno)
-        const errmsg: ?cc.ConstStr = e: {
+        const errmsg: ?c.ConstStr = e: {
             const fdobj = self.fdobj.?;
             const conn_res = zcall g.evloop.connect(fdobj, &self.upstream.addr);
             if (conn_res == null) break :e null;
@@ -854,7 +853,7 @@ const TCP = struct {
 
                 while (true) {
                     var err: c_int = undefined;
-                    cc.SSL_connect(self.ssl(), &err) orelse switch (err) {
+                    c.SSL_connect(self.ssl(), &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_READ => {
                             const wait_res = zcall g.evloop.wait_readable(fdobj);
                             if (wait_res == null) return null;
@@ -866,7 +865,7 @@ const TCP = struct {
                             continue;
                         },
                         else => {
-                            break :e cc.SSL_error_string(err);
+                            break :e c.SSL_error_string(err);
                         },
                     };
                     break;
@@ -875,8 +874,8 @@ const TCP = struct {
                 if (g.verbose())
                     log.info(@src(), "%s | %s | %s", .{
                         self.upstream.url,
-                        cc.SSL_get_version(self.ssl()),
-                        cc.SSL_get_cipher(self.ssl()),
+                        c.SSL_get_version(self.ssl()),
+                        c.SSL_get_cipher(self.ssl()),
                     });
             }
 
@@ -888,13 +887,13 @@ const TCP = struct {
 
     zfn send(self: *TCP, qmsg: *RcMsg) ?void {
         // null means strerror(errno)
-        const errmsg: ?cc.ConstStr = e: {
+        const errmsg: ?c.ConstStr = e: {
             const fdobj = self.fdobj.?;
 
             if (self.upstream.proto != .tls) {
-                var iovec = [_]cc.iovec_t{
+                var iovec = [_]c.iovec_t{
                     .{
-                        .iov_base = std.mem.asBytes(&cc.htons(qmsg.len)),
+                        .iov_base = std.mem.asBytes(&c.htons(qmsg.len)),
                         .iov_len = @sizeOf(u16),
                     },
                     .{
@@ -908,19 +907,19 @@ const TCP = struct {
                 // merge into one ssl record
                 var buf: [2 + c.DNS_QMSG_MAXSIZE]u8 align(2) = undefined;
                 const data = buf[0 .. 2 + qmsg.len];
-                std.mem.bytesAsValue(u16, data[0..2]).* = cc.htons(qmsg.len);
+                std.mem.bytesAsValue(u16, data[0..2]).* = c.htons(qmsg.len);
                 @memcpy(data[2..][0..qmsg.len], qmsg.msg()[0..qmsg.len]);
 
                 while (true) {
                     var err: c_int = undefined;
-                    cc.SSL_write(self.ssl(), data, &err) orelse switch (err) {
+                    c.SSL_write(self.ssl(), data, &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_WRITE => {
                             const wait_res = zcall g.evloop.wait_writable(fdobj);
                             if (wait_res == null) return null;
                             continue;
                         },
                         else => {
-                            break :e cc.SSL_error_string(err);
+                            break :e c.SSL_error_string(err);
                         },
                     };
                     break;
@@ -936,7 +935,7 @@ const TCP = struct {
     /// read the `buf` full
     zfn recv(self: *TCP, buf: []u8) ?void {
         // null means strerror(errno)
-        const errmsg: ?cc.ConstStr = e: {
+        const errmsg: ?c.ConstStr = e: {
             const fdobj = self.fdobj.?;
 
             if (self.upstream.proto != .tls) {
@@ -949,7 +948,7 @@ const TCP = struct {
                 var nread: usize = 0;
                 while (nread < buf.len) {
                     var err: c_int = undefined;
-                    const n = cc.SSL_read(self.ssl(), buf[nread..], &err) orelse switch (err) {
+                    const n = c.SSL_read(self.ssl(), buf[nread..], &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_ZERO_RETURN => { // TLS EOF
                             return null;
                         },
@@ -959,7 +958,7 @@ const TCP = struct {
                             continue;
                         },
                         else => {
-                            break :e cc.SSL_error_string(err);
+                            break :e c.SSL_error_string(err);
                         },
                     };
                     nread += n;
@@ -1135,7 +1134,7 @@ pub const Group = struct {
         count: ParamValue,
         life: ParamValue,
     ) void {
-        const addr = cc.SockAddr.from_text(cc.to_cstr(ip), port);
+        const addr = c.SockAddr.from_text(c.to_cstr(ip), port);
 
         for (self.items()) |*upstream| {
             if (upstream.eql(proto, &addr, host)) {
@@ -1194,7 +1193,7 @@ pub const Group = struct {
                 log.info(
                     @src(),
                     "forward query(qid:%u, from:%s) to upstream %s",
-                    .{ cc.to_uint(verbose_info.qid), verbose_info.from, upstream.url },
+                    .{ c.to_uint(verbose_info.qid), verbose_info.from, upstream.url },
                 );
 
             upstream.send(qmsg);

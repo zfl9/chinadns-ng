@@ -1,7 +1,6 @@
 const std = @import("std");
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const opt = @import("opt.zig");
 const dns = @import("dns.zig");
 const DynStr = @import("DynStr.zig");
@@ -54,7 +53,7 @@ pub fn is_ignored(rmsg: []const u8, qnamelen: c_int) bool {
 
     for (domains[0..n]) |domain| {
         // const domain_len = domain_end - domain;
-        const domain_len = cc.ptrdiff_u(u8, domain_end, domain);
+        const domain_len = c.ptrdiff_u(u8, domain_end, domain);
         if (_ignored_domains.contains(domain[0..domain_len]))
             return true;
     }

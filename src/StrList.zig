@@ -1,13 +1,13 @@
 const std = @import("std");
+const c = @import("c.zig");
 const g = @import("g.zig");
-const cc = @import("cc.zig");
 const SentinelVector = @import("sentinel_vector.zig").SentinelVector;
 
 // ==================================================
 
 const StrList = @This();
 
-vec: SentinelVector(?cc.ConstStr, null) = .{},
+vec: SentinelVector(?c.ConstStr, null) = .{},
 
 // ==================================================
 
@@ -15,17 +15,17 @@ vec: SentinelVector(?cc.ConstStr, null) = .{},
 /// if the string already exists, it will not be added
 pub fn add(self: *StrList, str: []const u8) void {
     for (self.items()) |cstr| {
-        if (std.mem.eql(u8, cc.strslice_c(cstr), str))
+        if (std.mem.eql(u8, c.strslice_c(cstr), str))
             return;
     }
     self.vec.append().* = (g.allocator.dupeZ(u8, str) catch unreachable).ptr;
 }
 
-pub fn items_z(self: *const StrList) [:null]?cc.ConstStr {
+pub fn items_z(self: *const StrList) [:null]?c.ConstStr {
     return self.vec.items;
 }
 
-pub fn items(self: *const StrList) []cc.ConstStr {
+pub fn items(self: *const StrList) []c.ConstStr {
     return @ptrCast(self.items_z());
 }
 

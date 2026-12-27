@@ -1,6 +1,5 @@
 const std = @import("std");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const g = @import("g.zig");
 const testing = std.testing;
 
@@ -16,7 +15,7 @@ pub const Tag = enum(u8) {
         return @intFromEnum(tag);
     }
 
-    pub inline fn name(tag: Tag) cc.ConstStr {
+    pub inline fn name(tag: Tag) c.ConstStr {
         return c.tag_to_name(tag.int());
     }
 
@@ -25,14 +24,14 @@ pub const Tag = enum(u8) {
     }
 
     pub inline fn is_null(tag: Tag) bool {
-        return cc.memeql(cc.strslice_c(tag.name()), "null");
+        return c.memeql(c.strslice_c(tag.name()), "null");
     }
 
     pub inline fn from_int(v: u8) Tag {
         return @enumFromInt(v);
     }
 
-    pub inline fn from_name(tag_name: cc.ConstStr) ?Tag {
+    pub inline fn from_name(tag_name: c.ConstStr) ?Tag {
         const v = c.tag_from_name(tag_name);
         return if (v != U8_MAX) from_int(v) else null;
     }
@@ -40,7 +39,7 @@ pub const Tag = enum(u8) {
     /// register a user-defined tag (`tag_name` will be copied)
     /// if already registered, the same tag value is returned
     /// `p_overflow`: used to determine why it failed
-    pub inline fn register(tag_name: cc.ConstStr, p_overflow: ?*bool) ?Tag {
+    pub inline fn register(tag_name: c.ConstStr, p_overflow: ?*bool) ?Tag {
         const v = c.tag_register(tag_name, p_overflow);
         return if (v != U8_MAX) from_int(v) else null;
     }
@@ -49,9 +48,9 @@ pub const Tag = enum(u8) {
 // ========================================================
 
 pub fn @"test: to name"() !void {
-    try testing.expectEqualStrings("chn", cc.strslice_c(Tag.chn.name()));
-    try testing.expectEqualStrings("gfw", cc.strslice_c(Tag.gfw.name()));
-    try testing.expectEqualStrings("none", cc.strslice_c(Tag.none.name()));
+    try testing.expectEqualStrings("chn", c.strslice_c(Tag.chn.name()));
+    try testing.expectEqualStrings("gfw", c.strslice_c(Tag.gfw.name()));
+    try testing.expectEqualStrings("none", c.strslice_c(Tag.none.name()));
 }
 
 pub fn @"test: from name"() !void {

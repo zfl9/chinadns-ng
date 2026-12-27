@@ -1,5 +1,5 @@
 const std = @import("std");
-const cc = @import("cc.zig");
+const c = @import("c.zig");
 const SourceLocation = std.builtin.SourceLocation;
 
 const Level = enum {
@@ -29,7 +29,7 @@ const Level = enum {
 
 /// year, month, day, hour, min, sec
 noinline fn time() [6]c_int {
-    const tm = cc.localtime(cc.time()).?;
+    const tm = c.localtime(c.time()).?;
     return .{ tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec };
 }
 
@@ -48,7 +48,7 @@ fn log_write(comptime level: Level, comptime src: SourceLocation, comptime in_fm
     const fmt = comptime "\x1b[" ++ level.color() ++ ";1m" ++ timefmt ++ " " ++ level.desc() ++ "\x1b[0m \x1b[1m%s\x1b[0m" ++ " " ++ in_fmt ++ "\n";
     const t = time();
     const args = .{ t[0], t[1], t[2], t[3], t[4], t[5], comptime srcinfo(src).ptr } ++ in_args;
-    @call(.auto, cc.printf, .{ fmt, args });
+    @call(.auto, c.printf, .{ fmt, args });
 }
 
 pub fn debug(comptime src: SourceLocation, comptime fmt: [:0]const u8, args: anytype) void {

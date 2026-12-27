@@ -4,7 +4,6 @@ const build_opts = @import("build_opts");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const g = @import("g.zig");
 const log = @import("log.zig");
 const opt = @import("opt.zig");
@@ -40,7 +39,7 @@ fn custom_panic(msg: []const u8, first_trace_addr: ?usize) noreturn {
     if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe)
         std.debug.defaultPanic(msg, first_trace_addr)
     else
-        cc.abort();
+        c.abort();
 }
 
 pub const panic = std.debug.FullPanic(custom_panic);
@@ -58,7 +57,7 @@ pub fn call_module_fn(comptime fn_enum: FnEnum, args: anytype) void {
     comptime var i = 0;
     inline while (i < modules.module_list.len) : (i += 1) {
         const module = modules.module_list[i];
-        const module_name: cc.ConstStr = modules.name_list[i];
+        const module_name: c.ConstStr = modules.name_list[i];
         if (@hasDecl(module, fn_name)) {
             if (false) log.debug(@src(), "%s.%s()", .{ module_name, fn_name.ptr });
             const func = @field(module, fn_name);
@@ -79,14 +78,14 @@ var _gpa: gpa_t = undefined;
 var _pipe_fds: [2]c_int = undefined;
 
 fn sig_handler(sig: c_int) callconv(.c) void {
-    _ = cc.write(_pipe_fds[1], std.mem.asBytes(&sig));
+    _ = c.write(_pipe_fds[1], std.mem.asBytes(&sig));
 }
 
 zfn sig_listener() void {
     const src = @src();
 
-    cc.pipe2(&_pipe_fds, c.O_CLOEXEC | c.O_NONBLOCK) orelse {
-        log.err(src, "pipe() failed: (%d) %m", .{cc.errno()});
+    c.pipe2(&_pipe_fds, c.O_CLOEXEC | c.O_NONBLOCK) orelse {
+        log.err(src, "pipe() failed: (%d) %m", .{c.errno()});
         return;
     };
 
@@ -95,13 +94,13 @@ zfn sig_listener() void {
     defer fdobj.free();
 
     // write side
-    defer _ = cc.close(_pipe_fds[1]);
+    defer _ = c.close(_pipe_fds[1]);
 
     // register signal handler
-    _ = cc.signal(c.SIGINT, sig_handler); // CTRL C
-    _ = cc.signal(c.SIGTERM, sig_handler); // kill <PID>
-    _ = cc.signal(c.SIGUSR1, sig_handler); // dump cache to file
-    if (_debug) _ = cc.signal(c.SIGUSR2, sig_handler); // detect memory leaks
+    _ = c.signal(c.SIGINT, sig_handler); // CTRL C
+    _ = c.signal(c.SIGTERM, sig_handler); // kill <PID>
+    _ = c.signal(c.SIGUSR1, sig_handler); // dump cache to file
+    if (_debug) _ = c.signal(c.SIGUSR2, sig_handler); // detect memory leaks
 
     // listening for signal
     while (true) {
@@ -110,14 +109,14 @@ zfn sig_listener() void {
         const res = zcall g.evloop.read(fdobj, std.mem.asBytes(&sig));
         res catch |err| switch (err) {
             error.eof => return log.err(src, "read(fd:%d) failed: EOF", .{fdobj.fd}),
-            error.errno => return log.err(src, "read(fd:%d) failed: (%d) %m", .{ fdobj.fd, cc.errno() }),
+            error.errno => return log.err(src, "read(fd:%d) failed: (%d) %m", .{ fdobj.fd, c.errno() }),
         };
 
         switch (sig) {
             c.SIGINT, c.SIGTERM => {
                 cache.dump(.on_exit);
                 verdict_cache.dump(.on_exit);
-                cc.exit(0);
+                c.exit(0);
             },
             c.SIGUSR1 => {
                 cache.dump(.on_manual);
@@ -149,12 +148,12 @@ pub fn main() u8 {
 
     // ============================================================================
 
-    _ = cc.signal(c.SIGPIPE, cc.SIG_IGN());
+    _ = c.signal(c.SIGPIPE, c.SIG_IGN());
 
-    _ = cc.setvbuf(cc.stdout, null, c._IOLBF, 256);
+    _ = c.setvbuf(c.stdout, null, c._IOLBF, 256);
 
     // setting default values for TZ
-    _ = cc.setenv("TZ", ":/etc/localtime", false);
+    _ = c.setenv("TZ", ":/etc/localtime", false);
 
     // ============================================================================
 
@@ -179,15 +178,15 @@ pub fn main() u8 {
 
     for (g.bind_ips.items()) |ip| {
         for (g.bind_ports) |p| {
-            const proto: cc.ConstStr = if (p.tcp and p.udp) "" else if (p.tcp) "@tcp" else "@udp";
-            log.info(src, "local listen addr: %s#%u%s", .{ ip, cc.to_uint(p.port), proto });
+            const proto: c.ConstStr = if (p.tcp and p.udp) "" else if (p.tcp) "@tcp" else "@udp";
+            log.info(src, "local listen addr: %s#%u%s", .{ ip, c.to_uint(p.port), proto });
         }
     }
 
     groups.on_start();
 
     if (g.default_tag == .none or groups.require_ip_test()) {
-        const name46 = cc.to_cstr_x(&.{ g.chnroute_name.slice(), ",", g.chnroute6_name.slice() });
+        const name46 = c.to_cstr_x(&.{ g.chnroute_name.slice(), ",", g.chnroute6_name.slice() });
         g.chnroute_testctx = ipset.new_testctx(name46);
         log.info(src, "ip test db: %s", .{name46});
     }
@@ -195,39 +194,39 @@ pub fn main() u8 {
     log.info(src, "default domain name tag: %s", .{g.default_tag.name()});
 
     if (g.cache_size > 0) {
-        log.info(src, "enable dns cache, capacity: %u", .{cc.to_uint(g.cache_size)});
+        log.info(src, "enable dns cache, capacity: %u", .{c.to_uint(g.cache_size)});
 
         if (g.cache_stale > 0)
-            log.info(src, "use stale cache, excess TTL: %lu", .{cc.to_ulong(g.cache_stale)});
+            log.info(src, "use stale cache, excess TTL: %lu", .{c.to_ulong(g.cache_stale)});
 
         if (g.cache_refresh > 0)
-            log.info(src, "pre-refresh cache, remain TTL: %u%%", .{cc.to_uint(g.cache_refresh)});
+            log.info(src, "pre-refresh cache, remain TTL: %u%%", .{c.to_uint(g.cache_refresh)});
 
         if (g.cache_nodata_ttl > 0)
-            log.info(src, "cache NODATA response, TTL: %ld", .{cc.to_long(g.cache_nodata_ttl)});
+            log.info(src, "cache NODATA response, TTL: %ld", .{c.to_long(g.cache_nodata_ttl)});
 
         if (g.cache_min_ttl > 0)
-            log.info(src, "cache TTL overwrite, min TTL: %ld", .{cc.to_long(g.cache_min_ttl)});
+            log.info(src, "cache TTL overwrite, min TTL: %ld", .{c.to_long(g.cache_min_ttl)});
 
         if (g.cache_max_ttl > 0)
-            log.info(src, "cache TTL overwrite, max TTL: %ld", .{cc.to_long(g.cache_max_ttl)});
+            log.info(src, "cache TTL overwrite, max TTL: %ld", .{c.to_long(g.cache_max_ttl)});
 
         cache.load();
     }
 
     if (g.verdict_cache_size > 0) {
-        log.info(src, "enable verdict cache, capacity: %u", .{cc.to_uint(g.verdict_cache_size)});
+        log.info(src, "enable verdict cache, capacity: %u", .{c.to_uint(g.verdict_cache_size)});
 
         verdict_cache.load();
     }
 
-    log.info(src, "response timeout of upstream: %u", .{cc.to_uint(g.upstream_timeout)});
+    log.info(src, "response timeout of upstream: %u", .{c.to_uint(g.upstream_timeout)});
 
     if (g.trustdns_packet_n > 1)
-        log.info(src, "num of packets to trustdns: %u", .{cc.to_uint(g.trustdns_packet_n)});
+        log.info(src, "num of packets to trustdns: %u", .{c.to_uint(g.trustdns_packet_n)});
 
     if (g.default_tag == .none) {
-        const action: cc.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
+        const action: c.ConstStr = if (g.flags.noip_as_chnip) "accept" else "filter";
         log.info(src, "%s no-ip reply from chinadns", .{action});
     }
 

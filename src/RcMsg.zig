@@ -1,9 +1,9 @@
 const std = @import("std");
+const c = @import("c.zig");
 const g = @import("g.zig");
-const cc = @import("cc.zig");
 const Rc = @import("Rc.zig");
 const assert = std.debug.assert;
-const Bytes = cc.Bytes;
+const Bytes = c.Bytes;
 
 // ==================================================
 

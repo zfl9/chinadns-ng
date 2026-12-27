@@ -2,7 +2,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const build_opts = @import("build_opts");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const g = @import("g.zig");
 const log = @import("log.zig");
 const groups = @import("groups.zig");
@@ -64,7 +63,7 @@ const help =
     \\bug report: https://github.com/zfl9/chinadns-ng. email: zfl9.com@gmail.com (Otokaze)
 ;
 
-const version: cc.ConstStr = b: {
+const version: c.ConstStr = b: {
     var target: [:0]const u8 = @tagName(builtin.cpu.arch) ++ "-" ++ @tagName(builtin.os.tag) ++ "-" ++ @tagName(builtin.abi);
 
     if (builtin.target.isGnuLibC())
@@ -176,24 +175,24 @@ noinline fn get_optdef(name: []const u8) ?OptDef {
 
 /// print(fmt, args)
 pub fn printf(comptime src: std.builtin.SourceLocation, comptime fmt: [:0]const u8, args: anytype) void {
-    cc.printf("%s " ++ fmt ++ "\n", .{comptime log.srcinfo(src).ptr} ++ args);
+    c.printf("%s " ++ fmt ++ "\n", .{comptime log.srcinfo(src).ptr} ++ args);
 }
 
 /// print("msg: value")
 pub fn print(comptime src: std.builtin.SourceLocation, msg: [:0]const u8, value: []const u8) void {
-    printf(src, "%s: '%.*s'", .{ msg.ptr, cc.to_int(value.len), value.ptr });
+    printf(src, "%s: '%.*s'", .{ msg.ptr, c.to_int(value.len), value.ptr });
 }
 
 /// print(fmt, args) + print(help) + exit(1)
 fn printf_exit(comptime src: std.builtin.SourceLocation, comptime fmt: [:0]const u8, args: anytype) noreturn {
     printf(src, fmt, args);
-    cc.printf("%s\n", .{help});
-    cc.exit(1);
+    c.printf("%s\n", .{help});
+    c.exit(1);
 }
 
 /// print("msg: value") + print(help) + exit(1)
 fn print_exit(comptime src: std.builtin.SourceLocation, msg: [:0]const u8, value: []const u8) noreturn {
-    printf_exit(src, "%s: '%.*s'", .{ msg.ptr, cc.to_int(value.len), value.ptr });
+    printf_exit(src, "%s: '%.*s'", .{ msg.ptr, c.to_int(value.len), value.ptr });
 }
 
 /// print("invalid opt-value: value") + print(help) + exit(1)
@@ -221,13 +220,13 @@ fn opt_config(in_value: ?[]const u8) void {
     if (filename.len > c.PATH_MAX)
         print_exit(src, "filename is too long", filename);
 
-    const mem = cc.mmap_file(cc.to_cstr(filename)) orelse
-        printf_exit(src, "failed to open file: '%.*s' (%m)", .{ cc.to_int(filename.len), filename.ptr });
-    defer _ = cc.munmap(mem);
+    const mem = c.mmap_file(c.to_cstr(filename)) orelse
+        printf_exit(src, "failed to open file: '%.*s' (%m)", .{ c.to_int(filename.len), filename.ptr });
+    defer _ = c.munmap(mem);
 
     var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |line| {
-        const err: cc.ConstStr = e: {
+        const err: c.ConstStr = e: {
             // optname [optvalue]
             var it = std.mem.tokenizeAny(u8, line, " \t\r");
 
@@ -264,12 +263,12 @@ fn opt_config(in_value: ?[]const u8) void {
         };
 
         // error handling
-        printf_exit(src, "'%.*s': %s: %.*s", .{ cc.to_int(filename.len), filename.ptr, err, cc.to_int(line.len), line.ptr });
+        printf_exit(src, "'%.*s': %s: %.*s", .{ c.to_int(filename.len), filename.ptr, err, c.to_int(line.len), line.ptr });
     }
 }
 
 pub noinline fn check_ip(value: []const u8) ?void {
-    if (cc.ip_family(cc.to_cstr(value)) == null) {
+    if (c.ip_family(c.to_cstr(value)) == null) {
         print(@src(), "invalid ip", value);
         return null;
     }
@@ -366,7 +365,7 @@ fn opt_chnlist_first(_: ?[]const u8) void {
 
 fn opt_default_tag(in_value: ?[]const u8) void {
     const name = in_value.?;
-    g.default_tag = Tag.from_name(cc.to_cstr(name)) orelse invalid_optvalue(@src(), name);
+    g.default_tag = Tag.from_name(c.to_cstr(name)) orelse invalid_optvalue(@src(), name);
 }
 
 fn opt_add_tagchn_ip(in_value: ?[]const u8) void {
@@ -392,9 +391,9 @@ fn opt_group(in_value: ?[]const u8) void {
     const group_name = in_value.?;
 
     var overflow: bool = undefined;
-    _tag = Tag.register(cc.to_cstr(group_name), &overflow) orelse {
-        const reason: cc.ConstStr = if (overflow) "overflow" else "invalid";
-        printf_exit(@src(), "can't register group '%.*s': %s", .{ cc.to_int(group_name.len), group_name.ptr, reason });
+    _tag = Tag.register(c.to_cstr(group_name), &overflow) orelse {
+        const reason: c.ConstStr = if (overflow) "overflow" else "invalid";
+        printf_exit(@src(), "can't register group '%.*s': %s", .{ c.to_int(group_name.len), group_name.ptr, reason });
     };
 }
 
@@ -573,13 +572,13 @@ fn opt_verbose(_: ?[]const u8) void {
 }
 
 fn opt_version(_: ?[]const u8) void {
-    cc.printf("%s\n", .{version});
-    cc.exit(0);
+    c.printf("%s\n", .{version});
+    c.exit(0);
 }
 
 fn opt_help(_: ?[]const u8) void {
-    cc.printf("%s\n", .{help});
-    cc.exit(0);
+    c.printf("%s\n", .{help});
+    c.exit(0);
 }
 
 // ================================================================
@@ -637,7 +636,7 @@ const Parser = struct {
         const argv = std.os.argv;
 
         return if (self.idx < argv.len)
-            cc.strslice_c(argv[self.idx])
+            c.strslice_c(argv[self.idx])
         else
             null;
     }
@@ -675,12 +674,12 @@ const Parser = struct {
             .required => if (in_value) |v| v else self.take_value(name, true),
             .optional => if (in_value) |v| v else self.take_value(name, false),
             .no_value => if (in_value == null) null else {
-                printf_exit(src, "option '%.*s' not accept value: '%s'", .{ cc.to_int(name.len), name.ptr, in_value.?.ptr });
+                printf_exit(src, "option '%.*s' not accept value: '%s'", .{ c.to_int(name.len), name.ptr, in_value.?.ptr });
             },
         };
 
         if (value != null and value.?.len <= 0)
-            printf_exit(src, "option '%.*s' not accept empty string", .{ cc.to_int(name.len), name.ptr });
+            printf_exit(src, "option '%.*s' not accept empty string", .{ c.to_int(name.len), name.ptr });
 
         optdef.optfn(value);
     }
@@ -698,7 +697,7 @@ pub fn parse() void {
         g.bind_ips.add("127.0.0.1");
 
     if (g.bind_ports.len == 0)
-        g.bind_ports = cc.remove_const(struct {
+        g.bind_ports = c.remove_const(struct {
             const default = &[_]g.BindPort{.{ .port = 65353, .tcp = true, .udp = true }};
         }.default);
 

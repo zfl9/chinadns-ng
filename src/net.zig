@@ -1,6 +1,5 @@
 const g = @import("g.zig");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const log = @import("log.zig");
 
 // ===============================================================
@@ -16,7 +15,7 @@ pub const SockType = enum {
     udp,
 
     /// string literal
-    pub fn str(self: SockType) cc.ConstStr {
+    pub fn str(self: SockType) c.ConstStr {
         return switch (self) {
             .tcp => "tcp",
             .udp => "udp",
@@ -33,9 +32,9 @@ pub const SockType = enum {
 };
 
 pub noinline fn new_sock(family: c.sa_family_t, socktype: SockType) ?c_int {
-    return cc.socket(family, socktype.value() | c.SOCK_NONBLOCK | c.SOCK_CLOEXEC, 0) orelse {
+    return c.socket(family, socktype.value() | c.SOCK_NONBLOCK | c.SOCK_CLOEXEC, 0) orelse {
         const str_family = if (family == c.AF_INET) "ipv4" else "ipv6";
-        log.err(@src(), "socket(%s, %s) failed: (%d) %m", .{ str_family, socktype.str(), cc.errno() });
+        log.err(@src(), "socket(%s, %s) failed: (%d) %m", .{ str_family, socktype.str(), c.errno() });
         return null;
     };
 }
@@ -55,17 +54,17 @@ pub fn new_tcp_conn_sock(family: c.sa_family_t) ?c_int {
 // ===============================================================
 
 /// `optname`: for printing
-pub noinline fn getsockopt_int(fd: c_int, level: c_int, opt: c_int, optname: cc.ConstStr) ?c_int {
-    return cc.getsockopt_int(fd, level, opt) orelse {
-        log.err(@src(), "getsockopt(%d, level:%d, opt:%s) failed: (%d) %m", .{ fd, level, optname, cc.errno() });
+pub noinline fn getsockopt_int(fd: c_int, level: c_int, opt: c_int, optname: c.ConstStr) ?c_int {
+    return c.getsockopt_int(fd, level, opt) orelse {
+        log.err(@src(), "getsockopt(%d, level:%d, opt:%s) failed: (%d) %m", .{ fd, level, optname, c.errno() });
         return null;
     };
 }
 
 /// `optname`: for printing
-pub noinline fn setsockopt_int(fd: c_int, level: c_int, opt: c_int, optname: cc.ConstStr, value: c_int) ?void {
-    return cc.setsockopt_int(fd, level, opt, value) orelse {
-        log.err(@src(), "setsockopt(%d, level:%d, opt:%s, value:%d) failed: (%d) %m", .{ fd, level, optname, value, cc.errno() });
+pub noinline fn setsockopt_int(fd: c_int, level: c_int, opt: c_int, optname: c.ConstStr, value: c_int) ?void {
+    return c.setsockopt_int(fd, level, opt, value) orelse {
+        log.err(@src(), "setsockopt(%d, level:%d, opt:%s, value:%d) failed: (%d) %m", .{ fd, level, optname, value, c.errno() });
         return null;
     };
 }

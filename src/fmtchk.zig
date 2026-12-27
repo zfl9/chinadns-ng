@@ -1,6 +1,5 @@
 const std = @import("std");
 const c = @import("c.zig");
-const cc = @import("cc.zig");
 const Type = std.builtin.Type;
 const StructField = Type.StructField;
 const Arg = StructField;
@@ -432,7 +431,7 @@ pub fn @"test: checker"() !void {
     check("hello, %s %tn %s\n", .{ "world", @constCast(&ptrdiff), string_p_many });
 
     // strerror(errno) %m
-    check("failed to do something: (%d) %m\n", .{cc.errno()}); // supported by glibc and musl
+    check("failed to do something: (%d) %m\n", .{c.errno()}); // supported by glibc and musl
     check("failed to do something: (%#m) %m\n", .{}); // supported by glibc only. in musl, %#m equals %m
 
     // flags

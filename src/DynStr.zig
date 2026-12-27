@@ -1,4 +1,4 @@
-const cc = @import("cc.zig");
+const c = @import("c.zig");
 const SentinelVector = @import("sentinel_vector.zig").SentinelVector;
 
 // ==========================================
@@ -33,7 +33,7 @@ pub fn slice(self: *const DynStr) [:0]const u8 {
     return self.vec.items;
 }
 
-pub fn cstr(self: *const DynStr) cc.ConstStr {
+pub fn cstr(self: *const DynStr) c.ConstStr {
     return self.slice().ptr;
 }
 
