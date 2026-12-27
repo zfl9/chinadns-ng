@@ -54,9 +54,7 @@ const FnEnum = enum {
 
 pub fn call_module_fn(comptime fn_enum: FnEnum, args: anytype) void {
     const fn_name = comptime @tagName(fn_enum);
-    comptime var i = 0;
-    inline while (i < modules.module_list.len) : (i += 1) {
-        const module = modules.module_list[i];
+    inline for (modules.module_list, 0..) |module, i| {
         const module_name: c.ConstStr = modules.name_list[i];
         if (@hasDecl(module, fn_name)) {
             if (false) log.debug(@src(), "%s.%s()", .{ module_name, fn_name.ptr });

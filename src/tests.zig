@@ -13,9 +13,7 @@ fn collect(comptime _: comptime_int) [count()]TestFn {
     @setEvalBranchQuota(1000000);
     var test_fns: [count()]TestFn = undefined;
     var test_fn_i = 0;
-    var module_idx = 0;
-    for (modules.module_list) |module| {
-        defer module_idx += 1;
+    for (modules.module_list, 0..) |module, module_idx| {
         for (@typeInfo(module).@"struct".decls) |decl| {
             if (std.mem.startsWith(u8, decl.name, "test: ")) {
                 test_fns[test_fn_i] = .{
