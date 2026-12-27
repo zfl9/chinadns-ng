@@ -1,20 +1,22 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const Builder = std.build.Builder;
-const CrossTarget = std.zig.CrossTarget;
-const BuildMode = std.builtin.Mode;
-const Step = std.build.Step;
-const LibExeObjStep = std.build.LibExeObjStep;
-const OptionsStep = std.build.OptionsStep;
+
+const Build = std.Build;
+const Step = Build.Step;
+const Module = Build.Module;
+const Compile = Step.Compile;
+const OptionsStep = Step.Options;
+const LazyPath = Build.LazyPath;
+const OptimizeMode = std.builtin.OptimizeMode;
 
 const chinadns_version = "2025.08.09";
 
-var _b: *Builder = undefined;
+var _b: *Build = undefined;
 
 // options
 var _test: bool = undefined;
-var _target: CrossTarget = undefined;
-var _mode: BuildMode = undefined;
+var _target: Build.ResolvedTarget = undefined;
+var _mode: OptimizeMode = undefined;
 var _lto: bool = undefined;
 var _strip: bool = undefined;
 var _enable_wolfssl: bool = undefined;
@@ -66,17 +68,16 @@ const _dep_mimalloc: DependLib = b: {
     };
 };
 
-fn init(b: *Builder) void {
+fn init(b: *Build) void {
     _b = b;
 
     if (_b.verbose) {
         _b.verbose_cimport = true;
         _b.verbose_llvm_cpu_features = true;
-        _b.prominent_compile_errors = true;
     }
 
     // keep everything in a local directory
-    _b.global_cache_root = _b.cache_root;
+    _b.graph.global_cache_root = _b.cache_root;
 
     // -Dxxx options
     option_test();
@@ -116,12 +117,16 @@ fn init_dep(step: *Step, dep: DependLib) void {
     if (dep.src_dir_always_clean and path_exists(dep.src_dir))
         return;
 
-    if (!path_exists(dep.tarball))
-        step.dependOn(add_download(dep.url, dep.tarball));
+    const extract = add_tar_extract(dep.tarball, "dep");
+    step.dependOn(extract);
 
-    step.dependOn(add_rm(dep.src_dir));
+    const rm_step = add_rm(dep.src_dir);
+    extract.dependOn(rm_step);
 
-    step.dependOn(add_tar_extract(dep.tarball, "dep"));
+    if (!path_exists(dep.tarball)) {
+        const download = add_download(dep.url, dep.tarball);
+        extract.dependOn(download);
+    }
 }
 
 // =========================================================================
@@ -169,23 +174,23 @@ fn option_mimalloc() void {
 }
 
 fn option_name() void {
-    var vec = std.ArrayList(u8).init(_b.allocator);
-    defer vec.deinit();
+    var vec: std.ArrayList(u8) = .empty;
+    defer vec.deinit(_b.allocator);
 
     if (_test)
-        vec.appendSlice("test") catch unreachable
+        vec.appendSlice(_b.allocator, "test") catch unreachable
     else
-        vec.appendSlice("chinadns-ng") catch unreachable;
+        vec.appendSlice(_b.allocator, "chinadns-ng") catch unreachable;
 
     if (_enable_wolfssl) {
-        vec.appendSlice("+wolfssl") catch unreachable;
+        vec.appendSlice(_b.allocator, "+wolfssl") catch unreachable;
 
         if (_wolfssl_noasm)
-            vec.appendSlice("_noasm") catch unreachable;
+            vec.appendSlice(_b.allocator, "_noasm") catch unreachable;
     }
 
     if (_enable_mimalloc)
-        vec.appendSlice("+mimalloc") catch unreachable;
+        vec.appendSlice(_b.allocator, "+mimalloc") catch unreachable;
 
     const default = with_target_desc(vec.items, null);
     const desc = fmt("executable name, default: '{s}'", .{default});
@@ -206,20 +211,18 @@ fn option_name() void {
 /// step: empty step to be used as a container
 fn add_step(name: []const u8) *Step {
     const step = _b.allocator.create(Step) catch unreachable;
-    step.* = Step.initNoOp(.custom, name, _b.allocator);
+    step.* = Step.init(.{
+        .id = .custom,
+        .name = name,
+        .owner = _b,
+    });
     return step;
-}
-
-/// step: log info
-fn add_log(comptime format: []const u8, args: anytype) *Step {
-    return &_b.addLog(format, args).step;
 }
 
 /// step: /bin/sh command
 fn add_sh_cmd(sh_cmd: []const u8) *Step {
     const cmd = fmt("set -o nounset; set -o errexit; {s}", .{sh_cmd});
     const run_step = _b.addSystemCommand(&.{ "sh", "-c", cmd });
-    run_step.print = false; // disable print (use `set -x` instead)
     return &run_step.step;
 }
 
@@ -230,7 +233,7 @@ fn add_sh_cmd_x(sh_cmd: []const u8) *Step {
 
 /// step: remove dir or file
 fn add_rm(path: []const u8) *Step {
-    return &_b.addRemoveDirTree(path).step;
+    return &_b.addRemoveDirTree(.{ .cwd_relative = path }).step;
 }
 
 /// step: download file
@@ -264,7 +267,7 @@ var _first_error: bool = true;
 
 /// print to stderr, auto append '\n'
 fn print(comptime format: []const u8, args: anytype) void {
-    _ = std.io.getStdErr().write(fmt(format ++ "\n", args)) catch unreachable;
+    std.debug.print(format ++ "\n", args);
 }
 
 fn newline() void {
@@ -286,18 +289,14 @@ fn err_invalid(comptime format: []const u8, args: anytype) void {
     _b.invalid_user_input = true;
 }
 
-/// print("> ERROR: msg") && std.os.exit(1)
+/// print("> ERROR: msg") && std.process.exit(1)
 fn err_exit(comptime format: []const u8, args: anytype) noreturn {
     print_err(format, args);
     newline();
-    std.os.exit(1);
+    std.process.exit(1);
 }
 
 // =========================================================================
-
-fn dupeZ(bytes: []const u8) [:0]u8 {
-    return _b.allocator.dupeZ(u8, bytes) catch unreachable;
-}
 
 fn fmt(comptime format: []const u8, args: anytype) []const u8 {
     return _b.fmt(format, args);
@@ -307,28 +306,25 @@ fn path_exists(rel_path: []const u8) bool {
     return if (std.fs.cwd().access(rel_path, .{})) true else |_| false;
 }
 
-/// caller owns the returned memory `_b.allocator.free(mem)`
-fn string_concat(str_list: []const []const u8, sep: []const u8) []const u8 {
-    return std.mem.join(_b.allocator, sep, str_list) catch unreachable;
-}
-
 fn trim_whitespace(str: []const u8) []const u8 {
     return std.mem.trim(u8, str, " \t\r\n");
 }
 
 fn is_musl() bool {
-    return _target.getAbi().isMusl();
+    return _target.result.abi.isMusl();
 }
 
 fn is_armv5() bool {
-    return _target.getCpuArch() == .arm and
-        (_target.getCpuFeatures().isEnabled(@enumToInt(std.Target.arm.Feature.v5t)) or
-        _target.getCpuFeatures().isEnabled(@enumToInt(std.Target.arm.Feature.v5te)));
+    if (_target.result.cpu.arch != .arm)
+        return false;
+    const features = _target.result.cpu.features;
+    return features.isEnabled(@intFromEnum(std.Target.arm.Feature.v5t)) or
+        features.isEnabled(@intFromEnum(std.Target.arm.Feature.v5te));
 }
 
 /// return 0 if not x86_64 arch
 fn get_x86_64_level() u8 {
-    const name = _target.getCpuModel().name;
+    const name = _target.result.cpu.model.name;
     if (!std.mem.startsWith(u8, name, "x86_64"))
         return 0;
     if (std.mem.eql(u8, name, "x86_64"))
@@ -359,23 +355,11 @@ fn get_optval_cpu() ?[]const u8 {
     return get_optval("cpu");
 }
 
-/// caller owns the returned stdout `_b.allocator.free(mem)`
-fn exec_command(argv: []const []const u8, exit_code: ?*u8) Builder.ExecError![]u8 {
-    var code: u8 = undefined;
-    const p_code = exit_code orelse &code;
-    return _b.execAllowFail(argv, p_code, .Inherit) catch |err| {
-        const cmd = string_concat(argv, " ");
-        defer _b.allocator.free(cmd);
-        print_err("failed to execute: {s} ({s} exit_code:{d})", .{ cmd, @errorName(err), p_code.* });
-        return err;
-    };
-}
-
 // =========================================================================
 
 const ModeOpt = enum { fast, small, safe, debug };
 
-fn to_mode(opt: ModeOpt) BuildMode {
+fn to_mode(opt: ModeOpt) OptimizeMode {
     return switch (opt) {
         .fast => .ReleaseFast,
         .small => .ReleaseSmall,
@@ -384,7 +368,7 @@ fn to_mode(opt: ModeOpt) BuildMode {
     };
 }
 
-fn to_mode_opt(mode: BuildMode) ModeOpt {
+fn to_mode_opt(mode: OptimizeMode) ModeOpt {
     return switch (mode) {
         .ReleaseFast => .fast,
         .ReleaseSmall => .small,
@@ -393,78 +377,16 @@ fn to_mode_opt(mode: BuildMode) ModeOpt {
     };
 }
 
-/// caller owns the returned stdout `_b.allocator.free(mem)`
-fn show_builtin() []const u8 {
-    var argv = std.ArrayList([]const u8).init(_b.allocator);
-    defer argv.deinit();
-
-    argv.appendSlice(&.{ _b.zig_exe, "build-exe" }) catch unreachable;
-
-    if (get_optval_target()) |target|
-        argv.appendSlice(&.{ "-target", target }) catch unreachable;
-
-    if (get_optval_cpu()) |cpu|
-        argv.append(fmt("-mcpu={s}", .{cpu})) catch unreachable;
-
-    argv.append("--show-builtin") catch unreachable;
-
-    return exec_command(argv.items, null) catch unreachable;
-}
-
-fn get_glibc_version() std.builtin.Version {
-    const builtin_info = show_builtin();
-    defer _b.allocator.free(builtin_info);
-
-    var stream = std.io.fixedBufferStream(builtin_info);
-    const reader = stream.reader();
-
-    var buffer: [512]u8 = undefined;
-
-    while (reader.readUntilDelimiterOrEof(&buffer, '\n') catch unreachable) |raw_line| {
-        const line = trim_whitespace(raw_line);
-
-        if (std.mem.eql(u8, line, ".glibc = .{")) {
-            // .glibc = .{
-            //     .major = 2,
-            //     .minor = 38,
-            //     .patch = 0,
-            // },
-
-            var major_buf: [100]u8 = undefined;
-            var minor_buf: [100]u8 = undefined;
-            var patch_buf: [100]u8 = undefined;
-
-            const major_line = trim_whitespace((reader.readUntilDelimiterOrEof(&major_buf, '\n') catch unreachable).?);
-            const minor_line = trim_whitespace((reader.readUntilDelimiterOrEof(&minor_buf, '\n') catch unreachable).?);
-            const patch_line = trim_whitespace((reader.readUntilDelimiterOrEof(&patch_buf, '\n') catch unreachable).?);
-
-            if (!std.mem.startsWith(u8, major_line, ".major = "))
-                err_exit("failed to get glibc version for given target: invalid major line: {s}", .{major_line});
-
-            if (!std.mem.startsWith(u8, minor_line, ".minor = "))
-                err_exit("failed to get glibc version for given target: invalid minor line: {s}", .{minor_line});
-
-            if (!std.mem.eql(u8, patch_line, ".patch = 0,"))
-                err_exit("failed to get glibc version for given target: invalid patch line: {s}", .{patch_line});
-
-            return .{
-                .major = std.fmt.parseInt(u32, major_line[9 .. major_line.len - 1], 10) catch unreachable,
-                .minor = std.fmt.parseInt(u32, minor_line[9 .. minor_line.len - 1], 10) catch unreachable,
-            };
-        }
-    }
-
-    err_exit("failed to get glibc version for given target: invalid format", .{});
-}
-
 fn desc_target() []const u8 {
-    const cpu_arch = _target.getCpuArch();
-    const os_tag = _target.getOsTag();
-    const abi = _target.getAbi();
+    const target = _target.result;
+    const cpu_arch = target.cpu.arch;
+    const os_tag = target.os.tag;
+    const abi = target.abi;
 
-    if (_target.isGnuLibC()) {
-        const glibc_version = _target.glibc_version orelse get_glibc_version();
-        return fmt("{s}-{s}-{s}.{}", .{ @tagName(cpu_arch), @tagName(os_tag), @tagName(abi), glibc_version });
+    if (std.Target.isGnuLibC(&target)) {
+        const glibc_version = target.os.versionRange().gnuLibCVersion() orelse
+            std.SemanticVersion{ .major = 0, .minor = 0, .patch = 0 };
+        return fmt("{s}-{s}-{s}.{f}", .{ @tagName(cpu_arch), @tagName(os_tag), @tagName(abi), glibc_version });
     } else {
         return fmt("{s}-{s}-{s}", .{ @tagName(cpu_arch), @tagName(os_tag), @tagName(abi) });
     }
@@ -472,19 +394,19 @@ fn desc_target() []const u8 {
 
 fn desc_cpu() []const u8 {
     if (get_optval_cpu()) |cpu| return cpu;
-    const cpu_model = _target.getCpuModel().name;
-    return if (_target.isNativeCpu()) fmt("{s}+native", .{cpu_model}) else cpu_model;
+    const cpu_model = _target.result.cpu.model.name;
+    return if (_target.query.isNativeCpu()) fmt("{s}+native", .{cpu_model}) else cpu_model;
 }
 
 /// @mode: default is `_mode`
 /// {fast | small | safe | debug} [+lto]
-fn desc_mode(mode: ?BuildMode) []const u8 {
+fn desc_mode(mode: ?OptimizeMode) []const u8 {
     const res = @tagName(to_mode_opt(mode orelse _mode));
     return if (_lto) fmt("{s}+lto", .{res}) else res;
 }
 
 /// @in_mode: default is `_mode`
-fn with_target_desc(name: []const u8, in_mode: ?BuildMode) []const u8 {
+fn with_target_desc(name: []const u8, in_mode: ?OptimizeMode) []const u8 {
     const target = desc_target();
     const cpu = desc_cpu();
     const mode = desc_mode(in_mode orelse _mode);
@@ -501,72 +423,84 @@ fn get_target_mcpu() []const u8 {
 }
 
 fn get_commit_id() []const u8 {
-    const str = exec_command(&.{ "git", "rev-parse", "--short", "HEAD" }, null) catch "unknown";
-    return trim_whitespace(str);
+    const result = std.process.Child.run(.{
+        .allocator = _b.allocator,
+        .argv = &.{ "git", "rev-parse", "--short", "HEAD" },
+        .max_output_bytes = 4096,
+    }) catch return "unknown";
+    defer _b.allocator.free(result.stdout);
+    defer _b.allocator.free(result.stderr);
+
+    switch (result.term) {
+        .Exited => |code| if (code != 0) return "unknown",
+        else => return "unknown",
+    }
+
+    return _b.dupe(trim_whitespace(result.stdout));
 }
 
 fn gen_modules_zig() void {
     var f = std.fs.cwd().createFile("src/modules.zig", .{}) catch unreachable;
     defer f.close();
 
-    var dir = std.fs.cwd().openIterableDir("src", .{}) catch unreachable;
+    var dir = std.fs.cwd().openDir("src", .{ .iterate = true }) catch unreachable;
     defer dir.close();
 
-    var list = std.ArrayList([]const u8).init(_b.allocator);
-    defer list.deinit();
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(_b.allocator);
 
     var it = dir.iterate();
     while (it.next() catch unreachable) |file| {
-        if (file.kind != .File)
+        if (file.kind != .file)
             continue;
         if (!std.mem.endsWith(u8, file.name, ".zig"))
             continue;
-        list.append(_b.dupe(file.name[0 .. file.name.len - 4])) catch unreachable;
+        list.append(_b.allocator, _b.dupe(file.name[0 .. file.name.len - 4])) catch unreachable;
     }
 
-    std.sort.sort([]const u8, list.items, {}, struct {
-        fn cmp(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.order(u8, a, b).compare(.lt);
+    std.mem.sort([]const u8, list.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
         }
-    }.cmp);
+    }.lessThan);
 
-    var text = std.ArrayList(u8).init(_b.allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(_b.allocator);
 
-    text.appendSlice("pub const name_list = .{ ") catch unreachable;
-    var i: usize = 0; // make zls 0.12 happy
-    for (list.items) |name| {
-        defer i += 1;
+    text.appendSlice(_b.allocator, "pub const name_list = .{ ") catch unreachable;
+    for (list.items, 0..) |name, i| {
         if (i > 0)
-            text.appendSlice(", ") catch unreachable;
-        text.append('"') catch unreachable;
-        text.appendSlice(name) catch unreachable;
-        text.append('"') catch unreachable;
+            text.appendSlice(_b.allocator, ", ") catch unreachable;
+        text.append(_b.allocator, '"') catch unreachable;
+        text.appendSlice(_b.allocator, name) catch unreachable;
+        text.append(_b.allocator, '"') catch unreachable;
     }
-    text.appendSlice(" };\n") catch unreachable;
+    text.appendSlice(_b.allocator, " };\n") catch unreachable;
 
-    text.appendSlice("pub const module_list = .{ ") catch unreachable;
-    i = 0;
-    for (list.items) |name| {
-        defer i += 1;
+    text.appendSlice(_b.allocator, "pub const module_list = .{ ") catch unreachable;
+    for (list.items, 0..) |name, i| {
         if (i > 0)
-            text.appendSlice(", ") catch unreachable;
-        text.appendSlice(name) catch unreachable;
+            text.appendSlice(_b.allocator, ", ") catch unreachable;
+        text.appendSlice(_b.allocator, name) catch unreachable;
     }
-    text.appendSlice(" };\n\n") catch unreachable;
+    text.appendSlice(_b.allocator, " };\n\n") catch unreachable;
 
     for (list.items) |name| {
-        text.appendSlice("const ") catch unreachable;
-        text.appendSlice(name) catch unreachable;
-        text.appendSlice(" = @import(\"") catch unreachable;
-        text.appendSlice(name) catch unreachable;
-        text.appendSlice(".zig\");\n") catch unreachable;
+        text.appendSlice(_b.allocator, "const ") catch unreachable;
+        text.appendSlice(_b.allocator, name) catch unreachable;
+        text.appendSlice(_b.allocator, " = @import(\"") catch unreachable;
+        text.appendSlice(_b.allocator, name) catch unreachable;
+        text.appendSlice(_b.allocator, ".zig\");\n") catch unreachable;
     }
 
     f.writeAll(text.items) catch unreachable;
 }
 
 // =========================================================================
+
+fn cache_root_path() []const u8 {
+    return _b.cache_root.path orelse _b.pathFromRoot(".zig-cache");
+}
 
 /// wolfssl dependency lib
 fn build_wolfssl() *Step {
@@ -575,8 +509,6 @@ fn build_wolfssl() *Step {
     // already installed ?
     if (path_exists(_dep_wolfssl.base_dir))
         return wolfssl;
-
-    init_dep(wolfssl, _dep_wolfssl);
 
     const cmd_ =
         \\  install_dir='{s}'
@@ -601,7 +533,7 @@ fn build_wolfssl() *Step {
         \\  export ZIG_GLOBAL_CACHE_DIR="$zig_cache_dir"
         \\
         \\  [ "$is_musl" = 1 ] && pic_flags='-fno-pic -fno-PIC' || pic_flags=''
-        \\  export CC="$zig_exe cc $target_mcpu -g0 -O3 -Xclang -O3 $lto -fno-pie -fno-PIE $pic_flags -ffunction-sections -fdata-sections"
+        \\  export CC="$zig_exe cc $target_mcpu -g0 -O3 -Xclang -O3 $lto -fno-pie -fno-PIE $pic_flags -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
         \\  export AR="$zig_exe ar"
         \\  export RANLIB="$zig_exe ranlib"
         \\
@@ -669,11 +601,11 @@ fn build_wolfssl() *Step {
 
     const opt_musl: [:0]const u8 = if (is_musl()) "1" else "0";
     const opt_lto: [:0]const u8 = if (_lto) "-flto" else "";
-    const opt_aesni: [:0]const u8 = if (_target.getCpuArch() == .x86_64) "--enable-aesni" else "";
+    const opt_aesni: [:0]const u8 = if (_target.result.cpu.arch == .x86_64) "--enable-aesni" else "";
     const opt_intelasm: [:0]const u8 = if (!_wolfssl_noasm and get_x86_64_level() >= 3) "--enable-intelasm" else "";
-    const opt_armasm: [:0]const u8 = if (!_wolfssl_noasm and _target.getCpuArch() == .aarch64) "--enable-armasm" else "";
-    const opt_aarch64: [:0]const u8 = if (_target.getCpuArch() == .aarch64) "1" else "0";
-    const opt_asm: [:0]const u8 = switch (_target.getCpuArch()) {
+    const opt_armasm: [:0]const u8 = if (!_wolfssl_noasm and _target.result.cpu.arch == .aarch64) "--enable-armasm" else "";
+    const opt_aarch64: [:0]const u8 = if (_target.result.cpu.arch == .aarch64) "1" else "0";
+    const opt_asm: [:0]const u8 = switch (_target.result.cpu.arch) {
         .mips64, .mips64el => "0",
         else => "1",
     };
@@ -682,10 +614,10 @@ fn build_wolfssl() *Step {
     const cmd = fmt(cmd_, .{
         _b.pathFromRoot(_dep_wolfssl.base_dir),
         _dep_wolfssl.src_dir,
-        _b.zig_exe,
+        _b.graph.zig_exe,
         get_target_mcpu(),
         get_optval_target() orelse "",
-        _b.pathFromRoot(_b.cache_root),
+        cache_root_path(),
         opt_musl,
         opt_lto,
         opt_asm,
@@ -696,47 +628,44 @@ fn build_wolfssl() *Step {
         opt_cflags,
     });
 
-    wolfssl.dependOn(add_sh_cmd_x(cmd));
+    const build_cmd = add_sh_cmd_x(cmd);
+    init_dep(build_cmd, _dep_wolfssl);
+    wolfssl.dependOn(build_cmd);
 
     return wolfssl;
 }
 
-fn setup_libexeobj_step(step: *LibExeObjStep) void {
-    step.setTarget(_target);
-    step.setBuildMode(_mode);
+/// Keep unwind tables for Debug/ReleaseSafe stack traces (including unwinding
+/// across C/Zig ABI boundaries); release fast/small uses the minimal panic
+/// handler (abort only) and does not need unwind metadata.
+fn create_module(root_source_file: ?LazyPath) *Module {
+    return _b.createModule(.{
+        .root_source_file = root_source_file,
+        .target = _target,
+        .optimize = _mode,
+        .pic = if (is_musl()) false else null,
+        .strip = _strip,
+        .single_threaded = true,
+        .link_libc = true,
+        .unwind_tables = if (_mode == .Debug or _mode == .ReleaseSafe) null else .none,
+    });
+}
 
+fn setup_compile_step(step: *Compile) void {
     step.want_lto = _lto;
-    step.strip = _strip;
-
-    // compile
-    if (step.kind == .obj)
-        step.use_stage1 = true; // required by coroutine (.zig)
-
-    step.single_threaded = true;
-
     step.link_function_sections = true;
-    // step.link_data_sections = true; // not supported in 0.10.1
-
-    // link
+    step.link_data_sections = true;
     if (step.kind == .exe or step.isDynamicLibrary())
         step.link_gc_sections = true;
-
     step.pie = false;
-
-    if (is_musl())
-        step.force_pic = false;
-
-    // this is needed even for the compile step, as zig needs to do some preparation for linking libc
-    step.linkLibC();
 }
 
 /// zig build-obj -cflags <CFLAGS...>
 fn get_cflags(ex_cflags: []const []const u8) []const []const u8 {
-    var cflags = std.ArrayList([]const u8).init(_b.allocator);
-    defer cflags.deinit();
+    var cflags: std.ArrayList([]const u8) = .empty;
 
-    cflags.appendSlice(&.{
-        "-Werror", // https://github.com/ziglang/zig/issues/10800
+    cflags.appendSlice(_b.allocator, &.{
+        "-Werror",
         "-Wno-option-ignored",
         "-fno-pic",
         "-fno-PIC",
@@ -749,28 +678,27 @@ fn get_cflags(ex_cflags: []const []const u8) []const []const u8 {
     }) catch unreachable;
 
     if (_mode == .ReleaseFast)
-        cflags.append("-O3") catch unreachable; // default is -O2
+        cflags.append(_b.allocator, "-O3") catch unreachable; // default is -O2
 
     // append ex cflags
-    cflags.appendSlice(ex_cflags) catch unreachable;
+    cflags.appendSlice(_b.allocator, ex_cflags) catch unreachable;
 
-    return cflags.toOwnedSlice();
+    return cflags.toOwnedSlice(_b.allocator) catch unreachable;
 }
 
-fn link_obj_mimalloc(exe: *LibExeObjStep) void {
-    const obj = _b.addObject("mimalloc.c", null);
-    setup_libexeobj_step(obj);
+fn link_obj_mimalloc(exe: *Compile) void {
+    const mod = create_module(null);
+    mod.addIncludePath(_b.path(_dep_mimalloc.include_dir));
 
-    init_dep(&exe.step, _dep_mimalloc);
+    const obj = _b.addObject(.{ .name = "mimalloc.c", .root_module = mod });
+    setup_compile_step(obj);
 
-    obj.addIncludePath(_dep_mimalloc.include_dir);
-
-    obj.defineCMacro("NDEBUG", null);
-    obj.defineCMacro("MI_MALLOC_OVERRIDE", null);
+    init_dep(&obj.step, _dep_mimalloc);
 
     const src_file = fmt("{s}/src/static.c", .{_dep_mimalloc.src_dir});
 
-    const cflags = get_cflags(&.{
+    var cflags_list: std.ArrayList([]const u8) = .empty;
+    cflags_list.appendSlice(_b.allocator, get_cflags(&.{
         "-std=gnu11",
         "-Wall",
         "-Wextra",
@@ -781,15 +709,17 @@ fn link_obj_mimalloc(exe: *LibExeObjStep) void {
         "-fvisibility=hidden",
         "-fno-builtin-malloc",
         "-ftls-model=initial-exec",
-    });
+    })) catch unreachable;
+    cflags_list.appendSlice(_b.allocator, &.{ "-DNDEBUG", "-DMI_MALLOC_OVERRIDE" }) catch unreachable;
+    const cflags = cflags_list.toOwnedSlice(_b.allocator) catch unreachable;
 
-    obj.addCSourceFile(src_file, cflags);
+    mod.addCSourceFile(.{ .file = _b.path(src_file), .flags = cflags });
 
     // link to exe
-    exe.addObject(obj);
+    exe.root_module.addObject(obj);
 }
 
-fn link_obj_chinadns(exe: *LibExeObjStep) void {
+fn link_obj_chinadns(exe: *Compile, dep_step: ?*Step) void {
     // generic cflags
     const cflags = get_cflags(&.{
         "-std=c99",
@@ -798,13 +728,13 @@ fn link_obj_chinadns(exe: *LibExeObjStep) void {
         "-Wvla",
     });
 
-    var dir = std.fs.cwd().openIterableDir("src", .{}) catch unreachable;
+    var dir = std.fs.cwd().openDir("src", .{ .iterate = true }) catch unreachable;
     defer dir.close();
 
     var it = dir.iterate();
 
     while (it.next() catch unreachable) |file| {
-        if (file.kind != .File)
+        if (file.kind != .file)
             continue;
 
         const is_c_file = std.mem.endsWith(u8, file.name, ".c");
@@ -815,63 +745,80 @@ fn link_obj_chinadns(exe: *LibExeObjStep) void {
 
         const filepath = fmt("src/{s}", .{file.name});
 
-        const obj = _b.addObject(file.name, if (is_root_zig) filepath else null);
-        setup_libexeobj_step(obj);
+        const mod = create_module(if (is_root_zig) _b.path(filepath) else null);
+        const obj = _b.addObject(.{ .name = file.name, .root_module = mod });
+        setup_compile_step(obj);
+        if (dep_step) |dep|
+            obj.step.dependOn(dep);
 
         // for .zig file
         if (is_root_zig) {
-            obj.addIncludePath("."); // used to @cInclude("src/*.h")
-            obj.addOptions("build_opts", _build_opts); // for conditional compilation
+            mod.addIncludePath(_b.path(".")); // used to @cInclude("src/*.h")
+            mod.addOptions("build_opts", _build_opts); // for conditional compilation
+            if (_test)
+                mod.addCMacro("TEST", "1");
+            if (is_musl())
+                mod.addCMacro("MUSL", "1");
+            if (_enable_wolfssl) {
+                mod.addCMacro("ENABLE_WOLFSSL", "1");
+                mod.addIncludePath(_b.path(_dep_wolfssl.include_dir));
+            }
         }
 
-        if (_test)
-            obj.defineCMacroRaw("TEST");
+        if (is_c_file) {
+            var file_cflags: std.ArrayList([]const u8) = .empty;
+            file_cflags.appendSlice(_b.allocator, cflags) catch unreachable;
 
-        if (is_musl())
-            obj.defineCMacroRaw("MUSL");
+            if (_test)
+                file_cflags.append(_b.allocator, "-DTEST") catch unreachable;
 
-        // wolfssl lib
-        if (_enable_wolfssl) {
-            obj.defineCMacroRaw("ENABLE_WOLFSSL");
-            obj.addIncludePath(_dep_wolfssl.include_dir);
+            if (is_musl())
+                file_cflags.append(_b.allocator, "-DMUSL") catch unreachable;
+
+            // wolfssl lib
+            if (_enable_wolfssl) {
+                file_cflags.append(_b.allocator, "-DENABLE_WOLFSSL") catch unreachable;
+                mod.addIncludePath(_b.path(_dep_wolfssl.include_dir));
+            }
+
+            // for log.h
+            file_cflags.append(_b.allocator, fmt("-DLOG_FILENAME=\"{s}\"", .{file.name})) catch unreachable;
+
+            mod.addCSourceFile(.{ .file = _b.path(filepath), .flags = file_cflags.toOwnedSlice(_b.allocator) catch unreachable });
         }
-
-        // for log.h
-        obj.defineCMacroRaw(fmt("LOG_FILENAME=\"{s}\"", .{file.name}));
-
-        if (is_c_file)
-            obj.addCSourceFile(filepath, cflags);
 
         // link to exe
-        exe.addObject(obj);
+        exe.root_module.addObject(obj);
     }
 }
 
 fn configure() void {
     // exe: chinadns-ng (or test)
-    const exe = _b.addExecutable(_exe_name, null);
-    setup_libexeobj_step(exe);
+    const mod = create_module(null);
+    const exe = _b.addExecutable(.{ .name = _exe_name, .root_module = mod });
+    setup_compile_step(exe);
 
     // build the dependency library first
-    if (_enable_wolfssl)
-        exe.step.dependOn(build_wolfssl());
+    const wolfssl_step: ?*Step = if (_enable_wolfssl) build_wolfssl() else null;
+    if (wolfssl_step) |dep|
+        exe.step.dependOn(dep);
 
     // to ensure that the standard malloc interface resolves to the mimalloc library, link it as the first object file
     if (_enable_mimalloc)
         link_obj_mimalloc(exe);
 
-    link_obj_chinadns(exe);
+    link_obj_chinadns(exe, wolfssl_step);
 
     // link wolfssl library
     if (_enable_wolfssl) {
-        exe.addLibraryPath(_dep_wolfssl.lib_dir);
-        exe.linkSystemLibrary("wolfssl");
+        exe.root_module.addLibraryPath(_b.path(_dep_wolfssl.lib_dir));
+        exe.root_module.linkSystemLibrary("wolfssl", .{});
     }
 
     // install to dest dir
-    exe.install();
+    _b.installArtifact(exe);
 
-    const run_exe = exe.run();
+    const run_exe = _b.addRunArtifact(exe);
     if (_b.args) |args|
         run_exe.addArgs(args);
 
@@ -880,12 +827,13 @@ fn configure() void {
     run.dependOn(_b.getInstallStep());
     run.dependOn(&run_exe.step);
 
-    const rm_cache = add_rm(_b.cache_root);
+    const cache_path = cache_root_path();
+    const rm_cache = add_rm(cache_path);
     const rm_wolfssl = add_rm(_dep_wolfssl.base_dir); // current target
     const rm_wolfssl_all = add_sh_cmd(fmt("rm -fr {s}@*", .{_dep_wolfssl.src_dir})); // all targets
 
     // zig build clean-cache
-    const clean_cache = _b.step("clean-cache", fmt("clean zig build cache: '{s}'", .{_b.cache_root}));
+    const clean_cache = _b.step("clean-cache", fmt("clean zig build cache: '{s}'", .{cache_path}));
     clean_cache.dependOn(rm_cache);
 
     // zig build clean-wolfssl
@@ -908,7 +856,7 @@ fn configure() void {
 }
 
 /// build.zig just generates the build steps (and the dependency graph), the real running is done by build_runner.zig
-pub fn build(b: *Builder) void {
+pub fn build(b: *Build) void {
     init(b);
 
     configure();
