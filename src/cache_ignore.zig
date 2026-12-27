@@ -38,7 +38,7 @@ pub fn add(ascii_domain: []const u8) ?void {
     // ptr to dupe_domain
     res.key_ptr.* = g.allocator.dupe(u8, domain) catch unreachable;
 
-    const bit = @as(u8, 1) << @intCast(u3, level - 1);
+    const bit = @as(u8, 1) << @intCast(level - 1);
     _exist_levels |= bit;
 }
 

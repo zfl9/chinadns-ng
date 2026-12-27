@@ -3,6 +3,7 @@ const c = @import("c.zig");
 const cc = @import("cc.zig");
 const Type = std.builtin.Type;
 const StructField = Type.StructField;
+const Arg = StructField;
 
 fn SliceIterator(comptime T: type) type {
     return struct {
@@ -46,7 +47,7 @@ fn SliceIterator(comptime T: type) type {
 }
 
 const FormatIterator = SliceIterator(u8);
-const ArgsIterator = SliceIterator(StructField);
+const ArgsIterator = SliceIterator(Arg);
 
 // https://en.cppreference.com/w/c/io/fprintf
 // https://cplusplus.com/reference/cstdio/printf/
@@ -67,7 +68,7 @@ fn parse_width(comptime format: *FormatIterator, comptime args: *ArgsIterator) v
         // width in args
         format.pop_force_void();
         const arg = args.pop() orelse @compileError("expect a c_int for width '*'");
-        if (arg.field_type != c_int) @compileError("expect a c_int for width '*', but got a " ++ @typeName(arg.field_type));
+        if (arg.type != c_int) @compileError("expect a c_int for width '*', but got a " ++ @typeName(arg.type));
     } else {
         // width in format
         while (!format.empty() and '0' <= format.peek_force() and format.peek_force() <= '9')
@@ -89,7 +90,7 @@ fn parse_precision(comptime format: *FormatIterator, comptime args: *ArgsIterato
             // width in args
             format.pop_force_void();
             const arg = args.pop() orelse @compileError("expect a c_int for precision '*'");
-            if (arg.field_type != c_int) @compileError("expect a c_int for precision '*', but got a " ++ @typeName(arg.field_type));
+            if (arg.type != c_int) @compileError("expect a c_int for precision '*', but got a " ++ @typeName(arg.type));
         } else {
             // width in format
             while (!format.empty() and '0' <= format.peek_force() and format.peek_force() <= '9')
@@ -233,7 +234,7 @@ fn parse_specifier(comptime format: *FormatIterator, comptime args: *ArgsIterato
     };
 
     const arg = args.pop() orelse @compileError("expect a " ++ @typeName(expect_type) ++ " for specifier %" ++ modifier.desc() ++ [_]u8{specifier});
-    const arg_type = arg.field_type;
+    const arg_type = arg.type;
 
     // checks the arg_type and return if it is correct
     switch (expect_type) {
@@ -242,30 +243,30 @@ fn parse_specifier(comptime format: *FormatIterator, comptime args: *ArgsIterato
         },
         c_string => {
             const info = @typeInfo(arg_type);
-            if (info == .Pointer) switch (info.Pointer.size) {
-                .One => {
+            if (info == .pointer) switch (info.pointer.size) {
+                .one => {
                     // pointer to c.char array ?
-                    const item_info = @typeInfo(info.Pointer.child);
-                    if (item_info == .Array) {
-                        if (item_info.Array.child == c.char and (has_precision or has_sentinel_0(arg_type))) return;
+                    const item_info = @typeInfo(info.pointer.child);
+                    if (item_info == .array) {
+                        if (item_info.array.child == c.char and (has_precision or has_sentinel_0(arg_type))) return;
                     }
                 },
-                .Many => {
+                .many => {
                     // pointer to c.char ?
-                    if (info.Pointer.child == c.char and (has_precision or has_sentinel_0(arg_type))) return;
+                    if (info.pointer.child == c.char and (has_precision or has_sentinel_0(arg_type))) return;
                 },
                 else => {},
             };
         },
         c_pointer => {
             const info = @typeInfo(arg_type);
-            if (info == .Pointer) return;
+            if (info == .pointer) return;
 
             // sizeof(optional-pointer) == sizeof(pointer)
             // `null` of the optional-pointer is guaranteed to be address `0`
-            if (info == .Optional) {
-                const UnwrappedType = info.Optional.child;
-                if (@typeInfo(UnwrappedType) == .Pointer) return;
+            if (info == .optional) {
+                const UnwrappedType = info.optional.child;
+                if (@typeInfo(UnwrappedType) == .pointer) return;
             }
         },
         else => {
@@ -288,10 +289,10 @@ fn do_check(comptime in_format: [:0]const u8, comptime ArgsType: type) void {
 
     const typeinfo: Type = @typeInfo(ArgsType);
 
-    if (typeinfo != .Struct)
+    if (typeinfo != .@"struct")
         @compileError("args must be a tuple, got " ++ @typeName(ArgsType));
 
-    const info = typeinfo.Struct;
+    const info = typeinfo.@"struct";
     if (!info.is_tuple)
         @compileError("args must be a tuple, got " ++ @typeName(ArgsType));
 
@@ -317,7 +318,7 @@ fn do_check(comptime in_format: [:0]const u8, comptime ArgsType: type) void {
 
     if (!args.empty()) {
         const pos = args.pos + 1;
-        @compileError(std.fmt.comptimePrint("there is a redundant argument {s} at position {}", .{ @typeName(args.pop_force().field_type), pos }));
+        @compileError(std.fmt.comptimePrint("there is a redundant argument {s} at position {d}", .{ @typeName(args.pop_force().type), pos }));
     }
 }
 
@@ -328,37 +329,37 @@ pub fn check(comptime format: [:0]const u8, args: anytype) void {
 
 pub fn @"test: checker"() !void {
     // integer
-    var schar: c.schar = 10;
-    var uchar: c.uchar = 10;
-    var short: c_short = 10;
-    var ushort: c_ushort = 10;
-    var int: c_int = 10;
-    var uint: c_uint = 10;
-    var long: c_long = 10;
-    var ulong: c_ulong = 10;
-    var longlong: c_longlong = 10;
-    var ulonglong: c_ulonglong = 10;
-    var intmax: c.intmax_t = 10;
-    var uintmax: c.uintmax_t = 10;
-    var ssize: isize = 10; // signed
-    var size: usize = 10; // unsigned
-    var ptrdiff: c.ptrdiff_t = 10; // signed
+    const schar: c.schar = 10;
+    const uchar: c.uchar = 10;
+    const short: c_short = 10;
+    const ushort: c_ushort = 10;
+    const int: c_int = 10;
+    const uint: c_uint = 10;
+    const long: c_long = 10;
+    const ulong: c_ulong = 10;
+    const longlong: c_longlong = 10;
+    const ulonglong: c_ulonglong = 10;
+    const intmax: c.intmax_t = 10;
+    const uintmax: c.uintmax_t = 10;
+    const ssize: isize = 10; // signed
+    const size: usize = 10; // unsigned
+    const ptrdiff: c.ptrdiff_t = 10; // signed
 
     // floating-point
-    var float: c.float = 10.32;
-    var double: c.double = 3.14159;
-    var longdouble: c_longdouble = 123.456;
+    const float: c.float = 10.32;
+    const double: c.double = 3.14159;
+    const longdouble: c_longdouble = 123.456;
 
     // character
-    var char: c.char = 10;
+    const char: c.char = 10;
 
     // string
-    var string_p_array = "world"; // string literal: *const [N:0]u8
-    var string_p_many: [*:0]const c.char = string_p_array;
+    const string_p_array = "world"; // string literal: *const [N:0]u8
+    const string_p_many: [*:0]const c.char = string_p_array;
 
     // pointer
-    var pointer_optional: ?*const anyopaque = null;
-    var pointer = &ptrdiff;
+    const pointer_optional: ?*const anyopaque = null;
+    const pointer = &ptrdiff;
 
     // ========================================================
 
@@ -421,14 +422,14 @@ pub fn @"test: checker"() !void {
     check("hello, %s %s %% %p\n", .{ "world", string_p_many, &pointer });
 
     // get the number of characters written %n
-    check("hello, %s %hhn %s\n", .{ "world", &schar, string_p_array });
-    check("hello, %s %hn %s\n", .{ "world", &short, string_p_array });
-    check("hello, %s %n %s\n", .{ "world", &int, string_p_many });
-    check("hello, %s %ln %s\n", .{ "world", &long, string_p_many });
-    check("hello, %s %lln %s\n", .{ "world", &longlong, string_p_array });
-    check("hello, %s %jn %s\n", .{ "world", &intmax, string_p_array });
-    check("hello, %s %zn %s\n", .{ "world", &ssize, string_p_many });
-    check("hello, %s %tn %s\n", .{ "world", &ptrdiff, string_p_many });
+    check("hello, %s %hhn %s\n", .{ "world", @constCast(&schar), string_p_array });
+    check("hello, %s %hn %s\n", .{ "world", @constCast(&short), string_p_array });
+    check("hello, %s %n %s\n", .{ "world", @constCast(&int), string_p_many });
+    check("hello, %s %ln %s\n", .{ "world", @constCast(&long), string_p_many });
+    check("hello, %s %lln %s\n", .{ "world", @constCast(&longlong), string_p_array });
+    check("hello, %s %jn %s\n", .{ "world", @constCast(&intmax), string_p_array });
+    check("hello, %s %zn %s\n", .{ "world", @constCast(&ssize), string_p_many });
+    check("hello, %s %tn %s\n", .{ "world", @constCast(&ptrdiff), string_p_many });
 
     // strerror(errno) %m
     check("failed to do something: (%d) %m\n", .{cc.errno()}); // supported by glibc and musl

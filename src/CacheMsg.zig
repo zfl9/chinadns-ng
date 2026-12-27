@@ -36,13 +36,13 @@ fn init(self: *CacheMsg, in_msg: []const u8, qnamelen: c_int, ttl: i32, hashv: c
         .msg_len = cc.to_u16(in_msg.len),
         .qnamelen = cc.to_u8(qnamelen),
     };
-    @memcpy(self.msg().ptr, in_msg.ptr, in_msg.len);
+    @memcpy(self.msg(), in_msg[0..self.msg_len]);
     return self;
 }
 
 /// the `in_msg` will be copied
 pub fn new(in_msg: []const u8, qnamelen: c_int, ttl: i32, hashv: c_uint) *CacheMsg {
-    const bytes = g.allocator.alignedAlloc(u8, alignment, metadata_len + in_msg.len) catch unreachable;
+    const bytes = g.allocator.alignedAlloc(u8, std.mem.Alignment.of(CacheMsg), metadata_len + in_msg.len) catch unreachable;
     const self: *CacheMsg = std.mem.bytesAsValue(CacheMsg, bytes[0..metadata_len]);
     return self.init(in_msg, qnamelen, ttl, hashv);
 }
@@ -50,7 +50,7 @@ pub fn new(in_msg: []const u8, qnamelen: c_int, ttl: i32, hashv: c_uint) *CacheM
 /// the `in_msg` will be copied \
 /// if reuse fail, `self` will be freed
 pub fn reuse(self: *CacheMsg, in_msg: []const u8, qnamelen: c_int, ttl: i32, hashv: c_uint) *CacheMsg {
-    if (g.allocator.resize(self.mem(), metadata_len + in_msg.len) != null) {
+    if (g.allocator.resize(self.mem(), metadata_len + in_msg.len)) {
         return self.init(in_msg, qnamelen, ttl, hashv);
     } else {
         self.free(); // free the old cache
@@ -63,17 +63,26 @@ pub fn free(self: *CacheMsg) void {
 }
 
 pub fn from_node(node: *Node) *CacheMsg {
-    return @fieldParentPtr(CacheMsg, "node", node);
+    return @fieldParentPtr("node", node);
 }
 
 pub fn from_msg(in_msg: []const u8) *CacheMsg {
-    const metadata_addr = @ptrToInt(in_msg.ptr) - metadata_len;
-    return @intToPtr(*CacheMsg, metadata_addr);
+    const metadata_addr = @intFromPtr(in_msg.ptr) - metadata_len;
+    const p: *CacheMsg = @ptrFromInt(metadata_addr);
+    return p;
 }
 
-fn mem(self: anytype) Bytes(@TypeOf(self), .slice) {
+fn MemType(comptime P: type) type {
+    return if (@typeInfo(P).pointer.is_const)
+        []align(alignment) const u8
+    else
+        []align(alignment) u8;
+}
+
+fn mem(self: anytype) MemType(@TypeOf(self)) {
     const P = Bytes(@TypeOf(self), .ptr);
-    return @ptrCast(P, self)[0 .. metadata_len + self.msg_len];
+    const p: P = @ptrCast(self);
+    return @alignCast(p[0 .. metadata_len + self.msg_len]);
 }
 
 pub fn msg(self: anytype) Bytes(@TypeOf(self), .slice) {
@@ -144,7 +153,7 @@ pub fn load(data: *[]const u8) ?*CacheMsg {
     const in_msg = data.*[header_len .. header_len + h.msg_len];
 
     const cache_msg = new(in_msg, h.qnamelen, h.ttl, h.hashv);
-    cache_msg.update_time = @intCast(c.time_t, h.update_time);
+    cache_msg.update_time = @intCast(h.update_time);
     cache_msg.ttl_r = h.ttl_r;
     cache_msg.added_ip = false;
 

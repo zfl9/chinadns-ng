@@ -13,7 +13,7 @@ pub const Tag = enum(u8) {
     _,
 
     pub inline fn int(tag: Tag) u8 {
-        return @enumToInt(tag);
+        return @intFromEnum(tag);
     }
 
     pub inline fn name(tag: Tag) cc.ConstStr {
@@ -29,7 +29,7 @@ pub const Tag = enum(u8) {
     }
 
     pub inline fn from_int(v: u8) Tag {
-        return @intToEnum(Tag, v);
+        return @enumFromInt(v);
     }
 
     pub inline fn from_name(tag_name: cc.ConstStr) ?Tag {

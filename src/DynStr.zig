@@ -24,7 +24,7 @@ pub fn set_x(self: *DynStr, str_list: []const []const u8) void {
 
     var ptr = self.vec.items.ptr;
     for (str_list) |str| {
-        @memcpy(ptr, str.ptr, str.len);
+        @memcpy(ptr[0..str.len], str);
         ptr += str.len;
     }
 }

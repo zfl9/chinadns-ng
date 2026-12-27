@@ -84,12 +84,12 @@ const map = opaque {
             return;
 
         const old_len = _buckets.len;
-        const new_len = std.math.max(old_len << 1, 1 << 4);
+        const new_len = @max(old_len << 1, @as(usize, 1 << 4));
         _buckets = g.allocator.realloc(_buckets, new_len) catch unreachable;
 
         // init
         const part2 = std.mem.sliceAsBytes(_buckets.ptr[0..new_len][old_len..]);
-        @memset(part2.ptr, 0, part2.len);
+        @memset(part2, 0);
 
         var idx: usize = 0;
         while (idx < old_len) : (idx += 1) {
@@ -182,7 +182,7 @@ pub fn add(msg: []u8, qnamelen: c_int, p_ttl: *i32) bool {
         if (map.get(question, hashv)) |old| {
             // avoid duplicate add
             const old_ttl = old.get_ttl();
-            if (std.math.absCast(ttl - old_ttl) <= 2) return false;
+            if (@abs(ttl - old_ttl) <= 2) return false;
             del_nofree(old);
             break :b old.reuse(msg, qnamelen, ttl, hashv);
         } else if (map._nitems < g.cache_size) {

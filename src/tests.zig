@@ -4,7 +4,7 @@ const modules = @import("modules.zig");
 
 const TestFn = struct {
     name: [:0]const u8,
-    func: std.meta.FnPtr(fn () anyerror!void),
+    func: *const fn () anyerror!void,
 };
 
 const all_test_fns = collect(0);
@@ -16,7 +16,7 @@ fn collect(comptime _: comptime_int) [count()]TestFn {
     var module_idx = 0;
     for (modules.module_list) |module| {
         defer module_idx += 1;
-        for (@typeInfo(module).Struct.decls) |decl| {
+        for (@typeInfo(module).@"struct".decls) |decl| {
             if (std.mem.startsWith(u8, decl.name, "test: ")) {
                 test_fns[test_fn_i] = .{
                     .name = modules.name_list[module_idx] ++ ": " ++ decl.name[6..],
@@ -33,7 +33,7 @@ fn count() comptime_int {
     @setEvalBranchQuota(1000000);
     var n = 0;
     for (modules.module_list) |module| {
-        for (@typeInfo(module).Struct.decls) |decl| {
+        for (@typeInfo(module).@"struct".decls) |decl| {
             if (std.mem.startsWith(u8, decl.name, "test: "))
                 n += 1;
         }
@@ -54,7 +54,7 @@ pub fn main() u8 {
     for (all_test_fns) |test_fn| {
         cc.printf_err("%s\n", .{test_fn.name.ptr});
 
-        if (nosuspend test_fn.func()) |_| {
+        if (test_fn.func()) |_| {
             ok_count += 1;
             cc.printf_err("%-35s [\x1b[32;1mOK\x1b[0m]\n", .{test_fn.name.ptr});
         } else |err| switch (err) {

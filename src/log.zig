@@ -8,7 +8,7 @@ const Level = enum {
     Warning,
     Error,
 
-    fn desc(level: Level) [:0]const u8 {
+    fn desc(comptime level: Level) [:0]const u8 {
         return switch (level) {
             .Debug => "D",
             .Info => "I",
@@ -17,7 +17,7 @@ const Level = enum {
         };
     }
 
-    fn color(level: Level) [:0]const u8 {
+    fn color(comptime level: Level) [:0]const u8 {
         return switch (level) {
             .Debug => "34",
             .Info => "32",
@@ -34,17 +34,10 @@ noinline fn time() [6]c_int {
 }
 
 pub fn srcinfo(comptime src: SourceLocation) [:0]const u8 {
-    const filename = b: {
-        // remove directories from path
-        // can't use std.mem.lastIndexOfScalar because of compiler bugs
-        var i = src.file.len - 1;
-        while (i >= 0) : (i -= 1)
-            if (src.file[i] == '/') break;
-        break :b src.file[i + 1 ..];
-    };
+    const filename = std.fs.path.basename(src.file);
     const fn_name = b: {
         // remove top-level namespace (filename)
-        const i = std.mem.indexOfScalar(u8, src.fn_name, '.') orelse -1;
+        const i = std.mem.indexOfScalar(u8, src.fn_name, '.') orelse break :b src.fn_name;
         break :b src.fn_name[i + 1 ..];
     };
     return std.fmt.comptimePrint("[{s}:{d} {s}]", .{ filename, src.line, fn_name });
@@ -52,10 +45,10 @@ pub fn srcinfo(comptime src: SourceLocation) [:0]const u8 {
 
 fn log_write(comptime level: Level, comptime src: SourceLocation, comptime in_fmt: [:0]const u8, in_args: anytype) void {
     const timefmt = "%d-%02d-%02d %02d:%02d:%02d";
-    const fmt = "\x1b[" ++ level.color() ++ ";1m" ++ timefmt ++ " " ++ level.desc() ++ "\x1b[0m \x1b[1m%s\x1b[0m" ++ " " ++ in_fmt ++ "\n";
+    const fmt = comptime "\x1b[" ++ level.color() ++ ";1m" ++ timefmt ++ " " ++ level.desc() ++ "\x1b[0m \x1b[1m%s\x1b[0m" ++ " " ++ in_fmt ++ "\n";
     const t = time();
     const args = .{ t[0], t[1], t[2], t[3], t[4], t[5], comptime srcinfo(src).ptr } ++ in_args;
-    @call(.{}, cc.printf, .{ fmt, args });
+    @call(.auto, cc.printf, .{ fmt, args });
 }
 
 pub fn debug(comptime src: SourceLocation, comptime fmt: [:0]const u8, args: anytype) void {

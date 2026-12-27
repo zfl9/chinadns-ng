@@ -50,9 +50,9 @@ fn new_key(qname: []const u8, gop_res: *const GetOrPutResult) []const u8 {
                 assert(_map.count() == g.verdict_cache_size);
 
                 // try reuse the removed_qname
-                if (g.allocator.resize(removed_qname, qname.len)) |mem| {
-                    const key = mem[0..qname.len];
-                    @memcpy(key.ptr, qname.ptr, qname.len);
+                if (g.allocator.resize(removed_qname, qname.len)) {
+                    const key = removed_qname[0..qname.len];
+                    @memcpy(key, qname);
                     return key;
                 } else {
                     g.allocator.free(removed_qname);
@@ -82,13 +82,13 @@ pub fn load() void {
     };
     defer _ = cc.munmap(mem);
 
-    var line_it = std.mem.split(u8, mem, "\n");
+    var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |line| {
         var err: ?cc.ConstStr = null;
         defer if (err) |e| log.warn(src, "%s: %.*s", .{ e, cc.to_int(line.len), line.ptr });
 
         // is_china_domain(1/0) domain_name(ascii_format)
-        var it = std.mem.tokenize(u8, line, " \t\r");
+        var it = std.mem.tokenizeAny(u8, line, " \t\r");
 
         const is_china_domain = str2int.parse(u8, it.next() orelse continue, 10) orelse {
             err = "invalid bool";
@@ -158,7 +158,7 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
 
         // append \0
         var buf: [c.DNS_NAME_WIRE_MAXLEN]u8 = undefined;
-        @memcpy(&buf, qname.ptr, qname.len);
+        @memcpy(buf[0..qname.len], qname);
         buf[qname.len] = 0;
         const wire_name = buf[0 .. qname.len + 1];
 
@@ -167,7 +167,7 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
             continue; // bad format
 
         // is_china_domain(1/0) domain_name(ascii_format)
-        cc.fprintf(file, "%u %s\n", .{ cc.to_uint(@boolToInt(is_china_domain)), &ascii });
+        cc.fprintf(file, "%u %s\n", .{ cc.to_uint(@intFromBool(is_china_domain)), &ascii });
 
         count += 1;
     }

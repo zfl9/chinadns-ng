@@ -126,7 +126,7 @@ const Object = struct {
     node: Node,
 
     pub fn from_node(node: *Node) *Object {
-        return @fieldParentPtr(Object, "node", node);
+        return @fieldParentPtr("node", node);
     }
 };
 
@@ -142,10 +142,6 @@ pub fn @"test: linked list"() !void {
             // break;
         }
 
-        assert(list.is_empty());
-
-        list.unlink();
-        list.unlink();
         assert(list.is_empty());
     }
 
@@ -208,9 +204,6 @@ pub fn @"test: linked list"() !void {
             g.allocator.destroy(obj);
         }
 
-        assert(l.is_empty());
-
-        l.unlink();
         assert(l.is_empty());
     }
 

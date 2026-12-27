@@ -68,7 +68,7 @@ const version: cc.ConstStr = b: {
     var target: [:0]const u8 = @tagName(builtin.cpu.arch) ++ "-" ++ @tagName(builtin.os.tag) ++ "-" ++ @tagName(builtin.abi);
 
     if (builtin.target.isGnuLibC())
-        target = target ++ std.fmt.comptimePrint(".{}", .{builtin.os.version_range.linux.glibc});
+        target = target ++ std.fmt.comptimePrint(".{f}", .{builtin.os.version_range.linux.glibc});
 
     if (!std.mem.eql(u8, target, build_opts.target))
         @compileError("target-triple mismatch: " ++ target ++ " != " ++ build_opts.target);
@@ -111,7 +111,7 @@ const OptDef = struct {
     value: enum { required, optional, no_value },
 };
 
-const OptFn = std.meta.FnPtr(fn (in_value: ?[]const u8) void);
+const OptFn = *const fn (in_value: ?[]const u8) void;
 
 // zig fmt: off
 const optdef_array = [_]OptDef{
@@ -225,11 +225,11 @@ fn opt_config(in_value: ?[]const u8) void {
         printf_exit(src, "failed to open file: '%.*s' (%m)", .{ cc.to_int(filename.len), filename.ptr });
     defer _ = cc.munmap(mem);
 
-    var line_it = std.mem.split(u8, mem, "\n");
+    var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |line| {
         const err: cc.ConstStr = e: {
             // optname [optvalue]
-            var it = std.mem.tokenize(u8, line, " \t\r");
+            var it = std.mem.tokenizeAny(u8, line, " \t\r");
 
             const optname = it.next() orelse continue;
 
@@ -298,7 +298,7 @@ fn opt_bind_port(in_value: ?[]const u8) void {
     // 53@tcp
     // 53@udp
     // 53@tcp+udp
-    var it = std.mem.split(u8, value, "@");
+    var it = std.mem.splitScalar(u8, value, '@');
 
     // port
     const port = check_port(it.first()) orelse invalid_optvalue(src, value);
@@ -393,7 +393,7 @@ fn opt_group(in_value: ?[]const u8) void {
 
     var overflow: bool = undefined;
     _tag = Tag.register(cc.to_cstr(group_name), &overflow) orelse {
-        const reason = cc.b2s(overflow, "overflow", "invalid");
+        const reason: cc.ConstStr = if (overflow) "overflow" else "invalid";
         printf_exit(@src(), "can't register group '%.*s': %s", .{ cc.to_int(group_name.len), group_name.ptr, reason });
     };
 }
@@ -434,7 +434,7 @@ fn opt_no_ipv6(in_value: ?[]const u8) void {
 fn opt_filter_qtype(in_value: ?[]const u8) void {
     const value = in_value.?;
 
-    var it = std.mem.split(u8, value, ",");
+    var it = std.mem.splitScalar(u8, value, ',');
     while (it.next()) |str_qtype| {
         const qtype = str2int.parse(u16, str_qtype, 10) orelse invalid_optvalue(@src(), value);
         _ = std.mem.indexOfScalar(u16, g.filter_qtypes, qtype) orelse {
@@ -523,9 +523,9 @@ fn opt_dns_rr_ip(in_value: ?[]const u8) void {
     const name_list = value[0..sep];
     const ip_list = value[sep + 1 ..];
 
-    var name_it = std.mem.split(u8, name_list, ",");
+    var name_it = std.mem.splitScalar(u8, name_list, ',');
     while (name_it.next()) |name| {
-        var ip_it = std.mem.split(u8, ip_list, ",");
+        var ip_it = std.mem.splitScalar(u8, ip_list, ',');
         while (ip_it.next()) |ip|
             local_rr.add_ip(name, ip) orelse invalid_optvalue(src, value);
     }
@@ -553,7 +553,7 @@ fn opt_repeat_times(in_value: ?[]const u8) void {
     const value = in_value.?;
     g.trustdns_packet_n = str2int.parse(@TypeOf(g.trustdns_packet_n), value, 10) orelse 0;
     if (g.trustdns_packet_n == 0) invalid_optvalue(@src(), value);
-    g.trustdns_packet_n = std.math.min(g.trustdns_packet_n, g.TRUSTDNS_PACKET_MAX);
+    g.trustdns_packet_n = @min(g.trustdns_packet_n, g.TRUSTDNS_PACKET_MAX);
 }
 
 fn opt_noip_as_chnip(_: ?[]const u8) void {
@@ -626,7 +626,7 @@ const Parser = struct {
                 break :e "expect an option, got the pos-argument";
             }
 
-            return @call(.{ .modifier = .always_tail }, Parser.parse, .{self});
+            return @call(.always_tail, Parser.parse, .{self});
         };
 
         // error handling
@@ -689,7 +689,7 @@ const Parser = struct {
 // ================================================================
 
 pub fn parse() void {
-    @setCold(true);
+    @branchHint(.cold);
 
     var parser = Parser.init();
     parser.parse();

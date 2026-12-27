@@ -7,7 +7,7 @@ pub fn SentinelVector(comptime T: type, comptime sentinel: T) type {
         const Self = @This();
 
         /// sentinel-terminated slice
-        items: [:sentinel]T = &[_:sentinel]T{},
+        items: [:sentinel]T = @constCast(&[_:sentinel]T{}),
         /// 0 means null, no memory allocated
         capacity: usize = 0,
 
@@ -43,7 +43,7 @@ pub fn SentinelVector(comptime T: type, comptime sentinel: T) type {
         }
 
         fn set_mem(self: *Self, new_mem: []T) void {
-            self.items.ptr = @ptrCast(@TypeOf(self.items.ptr), new_mem.ptr);
+            self.items.ptr = @ptrCast(new_mem.ptr);
             self.capacity = new_mem.len;
         }
     };

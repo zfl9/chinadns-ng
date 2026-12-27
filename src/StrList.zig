@@ -26,7 +26,7 @@ pub fn items_z(self: *const StrList) [:null]?cc.ConstStr {
 }
 
 pub fn items(self: *const StrList) []cc.ConstStr {
-    return @ptrCast([]cc.ConstStr, self.items_z());
+    return @ptrCast(self.items_z());
 }
 
 pub fn is_null(self: *const StrList) bool {

@@ -25,7 +25,7 @@ fn header(bytes: []align(alignment) u8) *RcMsg {
 }
 
 pub fn new(cap: u16) *RcMsg {
-    const bytes = g.allocator.alignedAlloc(u8, alignment, header_len + cap) catch unreachable;
+    const bytes = g.allocator.alignedAlloc(u8, std.mem.Alignment.of(RcMsg), header_len + cap) catch unreachable;
     const self = header(bytes);
     self.* = .{
         .cap = cap,
@@ -37,12 +37,7 @@ pub fn new(cap: u16) *RcMsg {
 pub fn realloc(self: *RcMsg, new_cap: u16) *RcMsg {
     assert(self.is_unique());
     if (new_cap > self.cap) {
-        const bytes = g.allocator.reallocAdvanced(
-            self.mem(),
-            alignment,
-            header_len + new_cap,
-            .exact,
-        ) catch unreachable;
+        const bytes = g.allocator.realloc(self.mem(), header_len + new_cap) catch unreachable;
         const new_self = header(bytes);
         new_self.cap = new_cap;
         return new_self;
@@ -69,9 +64,17 @@ pub fn is_unique(self: *const RcMsg) bool {
     return self.rc.ref_count == 1;
 }
 
-fn mem(self: anytype) Bytes(@TypeOf(self), .slice) {
+fn MemType(comptime P: type) type {
+    return if (@typeInfo(P).pointer.is_const)
+        []align(alignment) const u8
+    else
+        []align(alignment) u8;
+}
+
+fn mem(self: anytype) MemType(@TypeOf(self)) {
     const P = Bytes(@TypeOf(self), .ptr);
-    return @ptrCast(P, self)[0 .. header_len + self.cap];
+    const p: P = @ptrCast(self);
+    return @alignCast(p[0 .. header_len + self.cap]);
 }
 
 pub fn buf(self: anytype) Bytes(@TypeOf(self), .slice) {

@@ -52,7 +52,7 @@ pub inline fn get_ip6_filter(tag: Tag) IP6Filter {
 pub noinline fn add_dnl(tag: Tag, filenames: []const u8) ?void {
     const dnl_filenames = &get(tag).dnl_filenames;
 
-    var it = std.mem.split(u8, filenames, ",");
+    var it = std.mem.splitScalar(u8, filenames, ',');
     while (it.next()) |path| {
         if (path.len == 0 or path.len > c.PATH_MAX) {
             opt.print(@src(), "invalid path", path);
@@ -69,7 +69,7 @@ pub noinline fn add_upstream(tag: Tag, upstreams: []const u8) ?void {
 
     const upstream_group = &get(tag).upstream_group;
 
-    var it = std.mem.split(u8, upstreams, ",");
+    var it = std.mem.splitScalar(u8, upstreams, ',');
     while (it.next()) |upstream|
         upstream_group.add(tag, upstream) orelse return null;
 }
@@ -85,7 +85,7 @@ pub noinline fn set_ipset(tag: Tag, name46: []const u8) ?void {
 /// for opt.zig
 pub noinline fn add_ip6_filter(rules: ?[]const u8) ?void {
     if (rules != null) {
-        var it = std.mem.split(u8, rules.?, ",");
+        var it = std.mem.splitScalar(u8, rules.?, ',');
         while (it.next()) |rule| {
             // "tag:xxx@ip:xxx" | "tag:xxx"(ip:*) | "ip:xxx"(tag:*)
             if (std.mem.startsWith(u8, rule, "tag:")) {
@@ -101,14 +101,14 @@ pub noinline fn add_ip6_filter(rules: ?[]const u8) ?void {
             } else {
                 // "ip:xxx"(tag:*)
                 const ip_rule = rule;
-                for (_all_groups) |*group|
+                for (&_all_groups) |*group|
                     group.ip6_filter.add_rule(ip_rule) orelse return null;
             }
         }
     } else {
         // filter all AAAA query/reply
         const ip_rule = null;
-        for (_all_groups) |*group|
+        for (&_all_groups) |*group|
             group.ip6_filter.add_rule(ip_rule) orelse return null;
     }
 }
@@ -120,12 +120,11 @@ pub fn on_start() void {
     const src = @src();
 
     const err: struct { tag: Tag, msg: cc.ConstStr } = e: {
-        var tag_to_filenames = [_]?dnl.filenames_t{null} ** (c.TAG__MAX + 1);
+        var tag_to_filenames = [_]dnl.filenames_t{null} ** (c.TAG__MAX + 1);
         var has_tls_upstream = false;
 
-        var tag_v: u8 = 0; // make zls 0.12 happy
-        for (_all_groups) |*group| {
-            defer tag_v += 1;
+        for (&_all_groups, 0..) |*group, tag_idx| {
+            const tag_v: u8 = @intCast(tag_idx);
 
             const tag = Tag.from_int(tag_v);
             if (!tag.valid())
@@ -137,7 +136,7 @@ pub fn on_start() void {
 
             // [dnl]
             if (!group.dnl_filenames.is_empty())
-                tag_to_filenames[tag_v] = group.dnl_filenames.items_z().ptr
+                tag_to_filenames[tag_v] = @ptrCast(group.dnl_filenames.items_z().ptr)
             else if (tag != .chn and tag != .gfw and tag != .none and tag != g.default_tag)
                 break :e .{ .tag = tag, .msg = "dnl_filenames is empty" };
 
@@ -183,7 +182,7 @@ pub fn on_start() void {
 }
 
 pub fn require_ip_test() bool {
-    for (_all_groups) |*group| {
+    for (&_all_groups) |*group| {
         if (group.ip6_filter.require_ip_test())
             return true;
     }

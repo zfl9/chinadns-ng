@@ -38,7 +38,7 @@ const Records = struct {
             .datalen = cc.htons(if (is_ipv4) c.IPV4_LEN else c.IPV6_LEN),
             .data = undefined,
         };
-        @memcpy(&rr.data, net_ip.ptr, net_ip.len);
+        @memcpy(rr.data[0..], net_ip);
     }
 
     pub noinline fn add_ip(self: *Records, net_ip: []const u8) void {
@@ -49,24 +49,22 @@ const Records = struct {
     }
 };
 
-// TODO: change to extern struct
-const RR_A = packed struct {
-    name: u16, // ptr
-    type: u16,
-    class: u16,
-    ttl: u32,
-    datalen: u16,
-    data: [c.IPV4_LEN]u8,
+const RR_A = extern struct {
+    name: u16 align(1), // ptr
+    type: u16 align(1),
+    class: u16 align(1),
+    ttl: u32 align(1),
+    datalen: u16 align(1),
+    data: [c.IPV4_LEN]u8 align(1),
 };
 
-// TODO: change to extern struct
-const RR_AAAA = packed struct {
-    name: u16, // ptr
-    type: u16,
-    class: u16,
-    ttl: u32,
-    datalen: u16,
-    data: [c.IPV6_LEN]u8,
+const RR_AAAA = extern struct {
+    name: u16 align(1), // ptr
+    type: u16 align(1),
+    class: u16 align(1),
+    ttl: u32 align(1),
+    datalen: u16 align(1),
+    data: [c.IPV6_LEN]u8 align(1),
 };
 
 comptime {
@@ -84,14 +82,14 @@ pub fn read_hosts(path: []const u8) ?void {
     };
     defer _ = cc.munmap(mem);
 
-    var line_it = std.mem.split(u8, mem, "\n");
+    var line_it = std.mem.splitScalar(u8, mem, '\n');
     while (line_it.next()) |raw_line| {
         // ignore comments
         const pos = std.mem.indexOfScalar(u8, raw_line, '#');
         const line = if (pos) |p| raw_line[0..p] else raw_line;
 
         // ip name name ...
-        var it = std.mem.tokenize(u8, line, " \t\r");
+        var it = std.mem.tokenizeAny(u8, line, " \t\r");
 
         const ip = it.next() orelse continue;
 

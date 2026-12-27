@@ -86,7 +86,7 @@ pub const TestIpResult = enum(c_int) {
     other_case = c.DNS_TEST_IP_OTHER_CASE,
 
     pub inline fn from_int(v: c_int) TestIpResult {
-        return @intToEnum(TestIpResult, v);
+        return @enumFromInt(v);
     }
 };
 
@@ -113,8 +113,8 @@ pub inline fn update_ttl(msg: []u8, qnamelen: c_int, ttl_change: i32) void {
 
 /// get the domain suffixes (wire-format)
 pub inline fn qname_domains(msg: []const u8, qnamelen: c_int, interest_levels: u8, p_domains: *[8][*]const u8, p_domain_end: *[*]const u8) ?u8 {
-    const ptr_domains = @ptrCast([*c][*c]const u8, p_domains);
-    const ptr_domain_end = @ptrCast([*c][*c]const u8, p_domain_end);
+    const ptr_domains: [*c][*c]const u8 = @ptrCast(p_domains);
+    const ptr_domain_end: [*c][*c]const u8 = @ptrCast(p_domain_end);
     const n = c.dns_qname_domains(msg.ptr, qnamelen, interest_levels, ptr_domains, ptr_domain_end);
     return if (n >= 0) cc.to_u8(n) else null;
 }

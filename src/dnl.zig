@@ -6,10 +6,10 @@ const Tag = @import("tag.zig").Tag;
 const testing = std.testing;
 
 /// {"a.txt", "b.txt", null}
-pub const filenames_t = [*:null]?cc.ConstStr;
+pub const filenames_t = [*c]const u8;
 
-pub inline fn init(tag_to_filenames: *const [c.TAG__MAX + 1]?filenames_t) void {
-    return c.dnl_init(tag_to_filenames, g.flags.gfwlist_first);
+pub inline fn init(tag_to_filenames: *const [c.TAG__MAX + 1]filenames_t) void {
+    return c.dnl_init(@ptrCast(tag_to_filenames), g.flags.gfwlist_first);
 }
 
 pub inline fn is_empty() bool {

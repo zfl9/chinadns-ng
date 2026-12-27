@@ -9,22 +9,23 @@ const fmtchk = @import("fmtchk.zig");
 const meta = std.meta;
 const testing = std.testing;
 const assert = std.debug.assert;
-const isConstPtr = meta.trait.isConstPtr;
-const isManyItemPtr = meta.trait.isManyItemPtr;
-const isSlice = meta.trait.isSlice;
-
-// ==============================================================
-
-/// in stage1, `if (b) expr1 else expr2` expressions do not compile correctly \
-/// if they are present in the argument tuple, so use this function to wrap it
-pub inline fn b2v(b: bool, true_v: anytype, false_v: anytype) @TypeOf(true_v, false_v) {
-    return if (b) true_v else false_v;
+inline fn isConstPtr(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .pointer => |p| p.is_const,
+        else => false,
+    };
 }
-
-/// in stage1, `if (b) expr1 else expr2` expressions do not compile correctly \
-/// if they are present in the argument tuple, so use this function to wrap it
-pub inline fn b2s(b: bool, true_v: ConstStr, false_v: ConstStr) ConstStr {
-    return if (b) true_v else false_v;
+inline fn isManyItemPtr(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .pointer => |p| p.size == .many,
+        else => false,
+    };
+}
+inline fn isSlice(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .pointer => |p| p.size == .slice,
+        else => false,
+    };
 }
 
 // ==============================================================
@@ -34,19 +35,15 @@ pub const ConstStr = [*:0]const u8;
 
 // ==============================================================
 
-/// remove const qualification of pointer `ptr`
-/// TODO: zig 0.11 has @constCast()
 pub inline fn remove_const(ptr: anytype) RemoveConst(@TypeOf(ptr)) {
-    if (comptime isSlice(@TypeOf(ptr)))
-        return remove_const(ptr.ptr)[0..ptr.len];
-    return @intToPtr(RemoveConst(@TypeOf(ptr)), @ptrToInt(ptr));
+    return @constCast(ptr);
 }
 
 /// remove const qualification of pointer type `T`
 pub fn RemoveConst(comptime T: type) type {
     if (isConstPtr(T)) {
         var info = @typeInfo(T);
-        info.Pointer.is_const = false;
+        info.pointer.is_const = false;
         return @Type(info);
     }
     return T;
@@ -70,8 +67,8 @@ pub fn Ptr(comptime T: type, comptime P: type) type {
 /// return `p1 - p2` (same semantics as C)
 /// https://github.com/ziglang/zig/issues/1738
 pub inline fn ptrdiff(comptime T: type, p1: [*]const T, p2: [*]const T) isize {
-    const addr1 = to_isize(@ptrToInt(p1));
-    const addr2 = to_isize(@ptrToInt(p2));
+    const addr1 = to_isize(@intFromPtr(p1));
+    const addr2 = to_isize(@intFromPtr(p2));
     return @divExact(addr1 - addr2, @sizeOf(T));
 }
 
@@ -80,15 +77,15 @@ pub inline fn ptrdiff_u(comptime T: type, p1: [*]const T, p2: [*]const T) usize 
     return to_usize(ptrdiff(T, p1, p2));
 }
 
-/// `@ptrCast(P, @alignCast(alignment, ptr))`
+/// `@ptrCast(@alignCast(ptr))`
 pub inline fn ptrcast(comptime P: type, ptr: anytype) P {
-    return @ptrCast(P, @alignCast(meta.alignment(P), ptr));
+    return @ptrCast(@alignCast(ptr));
 }
 
 fn IntCast(comptime DestType: type) type {
     return struct {
         pub inline fn cast(integer: anytype) DestType {
-            return @intCast(DestType, integer);
+            return @intCast(integer);
         }
     };
 }
@@ -141,8 +138,8 @@ pub noinline fn static_buf(size: usize) []u8 {
     if (size > static.buf.len) {
         if (static.buf.len == 0) {
             static.buf = g.allocator.alloc(u8, size) catch unreachable;
-        } else if (g.allocator.resize(static.buf, size)) |buf| {
-            static.buf = buf;
+        } else if (g.allocator.resize(static.buf, size)) {
+            static.buf = static.buf.ptr[0..size];
         } else {
             g.allocator.free(static.buf);
             static.buf = g.allocator.alloc(u8, size) catch unreachable;
@@ -166,17 +163,17 @@ pub noinline fn to_cstr_x(str_list: []const []const u8) Str {
 
     var ptr = buf.ptr;
     for (str_list) |str| {
-        @memcpy(ptr, str.ptr, str.len);
+        @memcpy(ptr[0..str.len], str);
         ptr += str.len;
     }
     ptr[0] = 0;
 
-    return @ptrCast(Str, buf.ptr);
+    return @as(Str, @ptrCast(buf.ptr));
 }
 
 /// end with sentinel 0
 pub inline fn is_cstr(comptime S: type) bool {
-    return @typeInfo(StrSlice(S, false)).Pointer.sentinel != null;
+    return @typeInfo(StrSlice(S, false)).pointer.sentinel() != null;
 }
 
 /// string => []u8, []const u8, [:0]u8, [:0]const u8
@@ -197,7 +194,7 @@ pub inline fn strslice_c(str: anytype) StrSlice(@TypeOf(str), true) {
 fn StrSlice(comptime S: type, comptime force_const: bool) type {
     const info = @typeInfo(S);
 
-    if (info != .Pointer)
+    if (info != .pointer)
         @compileError("expected pointer, found " ++ @typeName(S));
 
     if (meta.Elem(S) != u8)
@@ -210,18 +207,18 @@ fn StrSlice(comptime S: type, comptime force_const: bool) type {
             @compileError("expected sentinel 0, found " ++ @typeName(S));
     }
 
-    const ptr_info = info.Pointer;
+    const ptr_info = info.pointer;
 
     switch (ptr_info.size) {
-        .One => if (@typeInfo(ptr_info.child) != .Array)
+        .one => if (@typeInfo(ptr_info.child) != .array)
             @compileError("expected u8 array pointer, found " ++ @typeName(S)),
 
-        .Many => if (sentinel == null)
+        .many => if (sentinel == null)
             @compileError("expected many pointer with sentinel, found " ++ @typeName(S)),
 
-        .Slice => {},
+        .slice => {},
 
-        .C => @compileError("expected non-C pointer, found " ++ @typeName(S)),
+        .c => @compileError("expected non-C pointer, found " ++ @typeName(S)),
     }
 
     if (force_const or ptr_info.is_const) {
@@ -264,7 +261,7 @@ pub inline fn fprintf(file: *FILE, comptime fmt: [:0]const u8, args: anytype) vo
         extern fn fprintf(file: *FILE, fmt: ConstStr, ...) c_int;
     };
     fmtchk.check(fmt, args);
-    _ = @call(.{}, raw.fprintf, .{ file, fmt.ptr } ++ args);
+    _ = @call(.auto, raw.fprintf, .{ file, fmt.ptr } ++ args);
 }
 
 /// print to stdout
@@ -291,7 +288,7 @@ pub fn snprintf(buffer: []u8, comptime fmt: [:0]const u8, args: anytype) [:0]u8 
 
     // number of characters (not including the terminating null character) which would have been written to buffer if bufsz was ignored,
     // or a negative value if an encoding error (for string and character conversion specifiers) occurred
-    const should_strlen = @call(.{}, raw.snprintf, .{ buffer.ptr, buffer.len, fmt.ptr } ++ args);
+    const should_strlen = @call(.auto, raw.snprintf, .{ buffer.ptr, buffer.len, fmt.ptr } ++ args);
 
     // reserve space for '\0'
     if (0 <= should_strlen and should_strlen <= buffer.len - 1)
@@ -360,7 +357,7 @@ pub inline fn setenv(env_name: ConstStr, value: ConstStr, is_replace: bool) ?voi
     const raw = struct {
         extern fn setenv(env_name: ConstStr, value: ConstStr, is_replace: c_int) c_int;
     };
-    return if (raw.setenv(env_name, value, @boolToInt(is_replace)) == -1) null;
+    return if (raw.setenv(env_name, value, @intFromBool(is_replace)) == -1) null;
 }
 
 pub extern fn exit(status: c_int) noreturn;
@@ -460,7 +457,7 @@ pub inline fn open(filename: ConstStr, flags: c_int, newfile_mode: ?c.mode_t) ?c
     const raw = struct {
         extern fn open(file: ConstStr, oflag: c_int, ...) c_int;
     };
-    const fd = raw.open(filename, flags, newfile_mode orelse 0);
+    const fd = raw.open(filename, flags, newfile_mode orelse @as(c.mode_t, 0));
     return if (fd >= 0) fd else null;
 }
 
@@ -568,18 +565,18 @@ pub inline fn epoll_wait(epfd: c_int, evs: *anyopaque, n_evs: c_int, timeout: c_
 // ==============================================================
 
 /// SIG_DFL may have address 0
-pub const sighandler_t = ?std.meta.FnPtr(fn (sig: c_int) callconv(.C) void);
+pub const sighandler_t = ?*const fn (sig: c_int) callconv(.c) void;
 
 pub inline fn signal(sig: c_int, handler: sighandler_t) void {
     return c.sig_register(sig, handler);
 }
 
 pub inline fn SIG_DFL() sighandler_t {
-    return @ptrCast(sighandler_t, c.SIG_DEFAULT());
+    return @as(sighandler_t, @ptrCast(c.SIG_DEFAULT()));
 }
 
 pub inline fn SIG_IGN() sighandler_t {
-    return @ptrCast(sighandler_t, c.SIG_IGNORE());
+    return @as(sighandler_t, @ptrCast(c.SIG_IGNORE()));
 }
 
 // ==============================================================
@@ -641,7 +638,7 @@ pub const SockAddr = extern union {
     /// assuming the `ip` and `port` are valid
     pub fn from_text(ip: ConstStr, port: u16) SockAddr {
         var self: SockAddr = undefined;
-        @memset(std.mem.asBytes(&self), 0, @sizeOf(SockAddr));
+        @memset(std.mem.asBytes(&self), 0);
 
         if (ip_family(ip).? == c.AF_INET) {
             const sin = &self.sin;
@@ -675,7 +672,7 @@ pub const SockAddr = extern union {
 // ==============================================================
 
 pub const iovec_t = extern struct {
-    iov_base: [*]u8,
+    iov_base: [*]const u8,
     iov_len: usize,
 };
 
@@ -691,7 +688,7 @@ pub fn iovec_dupe(iovec: []const iovec_t) []u8 {
     const buffer = g.allocator.alloc(u8, len) catch unreachable;
     var offset: usize = 0;
     for (iovec) |*iov| {
-        @memcpy(buffer[offset..].ptr, iov.iov_base, iov.iov_len);
+        @memcpy(buffer[offset..][0..iov.iov_len], iov.iov_base[0..iov.iov_len]);
         offset += iov.iov_len;
     }
     return buffer;
@@ -730,19 +727,19 @@ pub const mmsghdr_t = extern struct {
 // ===============================================================
 
 pub inline fn recvmsg(fd: c_int, msg: *msghdr_t, flags: c_int) ?usize {
-    const n = c.RECVMSG(fd, @ptrCast(*c.MSGHDR, msg), flags);
+    const n = c.RECVMSG(fd, @ptrCast(msg), flags);
     return if (n >= 0) to_usize(n) else null;
 }
 
 pub inline fn sendmsg(fd: c_int, msg: *const msghdr_t, flags: c_int) ?usize {
-    const n = c.SENDMSG(fd, @ptrCast(*const c.MSGHDR, msg), flags);
+    const n = c.SENDMSG(fd, @ptrCast(msg), flags);
     return if (n >= 0) to_usize(n) else null;
 }
 
 // ===============================================================
 
-extern var RECVMMSG: std.meta.FnPtr(fn (fd: c_int, vec: *anyopaque, vlen: c_uint, flags: c_int, timeout: ?*c.struct_timespec) callconv(.C) c_int);
-extern var SENDMMSG: std.meta.FnPtr(fn (fd: c_int, vec: *anyopaque, vlen: c_uint, flags: c_int) callconv(.C) c_int);
+extern var RECVMMSG: *const fn (fd: c_int, vec: *anyopaque, vlen: c_uint, flags: c_int, timeout: ?*c.struct_timespec) callconv(.c) c_int;
+extern var SENDMMSG: *const fn (fd: c_int, vec: *anyopaque, vlen: c_uint, flags: c_int) callconv(.c) c_int;
 
 pub inline fn recvmmsg(fd: c_int, msgs: []mmsghdr_t, flags: c_int) ?[]mmsghdr_t {
     assert(msgs.len > 0);
@@ -763,7 +760,8 @@ pub inline fn mmap(addr: ?*const anyopaque, len: usize, prot: c_int, flags: c_in
         extern fn mmap(addr: ?*const anyopaque, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: c.off_t) [*]u8;
     };
     const mem = raw.mmap(addr, len, prot, flags, fd, offset);
-    return if (mem != @ptrCast([*]u8, c.MAP_FAILED))
+    const failed: [*]u8 = @ptrCast(c.MAP_FAILED);
+    return if (mem != failed)
         mem[0..len]
     else
         null;
@@ -800,7 +798,7 @@ pub fn SSL_library_init() void {
 pub fn SSL_error_string(err: c_int) ConstStr {
     return switch (err) {
         c.WOLFSSL_ERROR_SYSCALL => c.strerror(errno()),
-        else => c.wolfSSL_ERR_error_string(@bitCast(c_uint, err), null),
+        else => c.wolfSSL_ERR_error_string(@as(c_uint, @bitCast(err)), null),
     };
 }
 
