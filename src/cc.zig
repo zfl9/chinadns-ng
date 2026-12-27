@@ -572,11 +572,11 @@ pub inline fn signal(sig: c_int, handler: sighandler_t) void {
 }
 
 pub inline fn SIG_DFL() sighandler_t {
-    return @as(sighandler_t, @ptrCast(c.SIG_DEFAULT()));
+    return @as(sighandler_t, @ptrCast(@alignCast(c.SIG_DEFAULT())));
 }
 
 pub inline fn SIG_IGN() sighandler_t {
-    return @as(sighandler_t, @ptrCast(c.SIG_IGNORE()));
+    return @as(sighandler_t, @ptrCast(@alignCast(c.SIG_IGNORE())));
 }
 
 // ==============================================================
