@@ -51,8 +51,7 @@ pub inline fn get_ip6_filter(tag: Tag) IP6Filter {
 pub noinline fn add_dnl(tag: Tag, filenames: []const u8) ?void {
     const dnl_filenames = &get(tag).dnl_filenames;
 
-    var it = std.mem.splitScalar(u8, filenames, ',');
-    while (it.next()) |path| {
+    for (std.mem.splitScalar(u8, filenames, ',')) |path| {
         if (path.len == 0 or path.len > c.PATH_MAX) {
             opt.print(@src(), "invalid path", path);
             return null;
@@ -68,8 +67,7 @@ pub noinline fn add_upstream(tag: Tag, upstreams: []const u8) ?void {
 
     const upstream_group = &get(tag).upstream_group;
 
-    var it = std.mem.splitScalar(u8, upstreams, ',');
-    while (it.next()) |upstream|
+    for (std.mem.splitScalar(u8, upstreams, ',')) |upstream|
         upstream_group.add(tag, upstream) orelse return null;
 }
 
@@ -84,8 +82,7 @@ pub noinline fn set_ipset(tag: Tag, name46: []const u8) ?void {
 /// for opt.zig
 pub noinline fn add_ip6_filter(rules: ?[]const u8) ?void {
     if (rules != null) {
-        var it = std.mem.splitScalar(u8, rules.?, ',');
-        while (it.next()) |rule| {
+        for (std.mem.splitScalar(u8, rules.?, ',')) |rule| {
             // "tag:xxx@ip:xxx" | "tag:xxx"(ip:*) | "ip:xxx"(tag:*)
             if (std.mem.startsWith(u8, rule, "tag:")) {
                 // "tag:xxx@ip:xxx" | "tag:xxx"(ip:*)

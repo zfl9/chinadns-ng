@@ -143,8 +143,7 @@ pub fn module_init() void {
 }
 
 pub fn check_timeout(timer: *EvLoop.Timer) void {
-    var it = _session_list.iterator();
-    while (it.next()) |node| {
+    for (_session_list.iterator()) |node| {
         const session_node = SessionNode.from(node);
         switch (session_node.type) {
             .udp => {
@@ -715,8 +714,7 @@ const TCP = struct {
     }
 
     fn clear_ack_list(self: *TCP, op: enum { resend, unref }) void {
-        var it = self.ack_list.valueIterator();
-        while (it.next()) |value_ptr| {
+        for (self.ack_list.valueIterator()) |value_ptr| {
             const qmsg = value_ptr.*;
             switch (op) {
                 .resend => self.send_list.push_front(qmsg),

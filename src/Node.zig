@@ -135,8 +135,7 @@ pub fn @"test: linked list"() !void {
     list.init();
 
     defer {
-        var it = list.iterator();
-        while (it.next()) |node| {
+        for (list.iterator()) |node| {
             node.unlink();
             g.allocator.destroy(Object.from_node(node));
             // break;
@@ -155,18 +154,16 @@ pub fn @"test: linked list"() !void {
     }
 
     {
-        var it = list.iterator();
-        var id: u32 = 1;
-        while (it.next()) |node| : (id += 1) {
+        for (list.iterator(), 0..) |node, i| {
+            const id: u32 = @intCast(i + 1);
             const obj = Object.from_node(node);
             try testing.expectEqual(id, obj.id);
         }
     }
 
     {
-        var it = list.reverse_iterator();
-        var id: u32 = 5;
-        while (it.next()) |node| : (id -= 1) {
+        for (list.reverse_iterator(), 0..) |node, i| {
+            const id: u32 = @intCast(5 - i);
             const obj = Object.from_node(node);
             try testing.expectEqual(id, obj.id);
         }
@@ -174,8 +171,7 @@ pub fn @"test: linked list"() !void {
 
     {
         // [1,2,3,4,5] => [1,3,4]
-        var it = list.iterator();
-        while (it.next()) |node| {
+        for (list.iterator()) |node| {
             const obj = Object.from_node(node);
             if (obj.id == 2 or obj.id == 5) {
                 node.unlink();
@@ -183,10 +179,8 @@ pub fn @"test: linked list"() !void {
             }
         }
 
-        var i: u32 = 0;
         const ids = [_]u32{ 1, 3, 4 };
-        var it2 = list.iterator();
-        while (it2.next()) |node| : (i += 1) {
+        for (list.iterator(), 0..) |node, i| {
             const obj = Object.from_node(node);
             try testing.expectEqual(ids[i], obj.id);
         }
@@ -197,8 +191,7 @@ pub fn @"test: linked list"() !void {
     l.init();
 
     defer {
-        var it = l.iterator();
-        while (it.next()) |node| {
+        for (l.iterator()) |node| {
             node.unlink();
             const obj = Object.from_node(node);
             g.allocator.destroy(obj);
@@ -217,18 +210,16 @@ pub fn @"test: linked list"() !void {
     }
 
     {
-        var id: u32 = 1;
-        var it = l.iterator();
-        while (it.next()) |node| : (id += 1) {
+        for (l.iterator(), 0..) |node, i| {
+            const id: u32 = @intCast(i + 1);
             const obj = Object.from_node(node);
             try testing.expectEqual(id, obj.id);
         }
     }
 
     {
-        var id: u32 = 3;
-        var it = l.reverse_iterator();
-        while (it.next()) |node| : (id -= 1) {
+        for (l.reverse_iterator(), 0..) |node, i| {
+            const id: u32 = @intCast(3 - i);
             const obj = Object.from_node(node);
             try testing.expectEqual(id, obj.id);
         }

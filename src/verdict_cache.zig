@@ -40,8 +40,7 @@ pub fn add(msg: []const u8, qnamelen: c_int, is_china_domain: bool) void {
 fn new_key(qname: []const u8, gop_res: *const GetOrPutResult) []const u8 {
     if (_map.count() > g.verdict_cache_size) {
         // remove an old cache
-        var it = _map.keyIterator();
-        while (it.next()) |key_ptr| {
+        for (_map.keyIterator()) |key_ptr| {
             if (key_ptr != gop_res.key_ptr) {
                 const removed_qname = c.remove_const(key_ptr.*);
 
@@ -81,8 +80,7 @@ pub fn load() void {
     };
     defer _ = c.munmap(mem);
 
-    var line_it = std.mem.splitScalar(u8, mem, '\n');
-    while (line_it.next()) |line| {
+    for (std.mem.splitScalar(u8, mem, '\n')) |line| {
         var err: ?c.ConstStr = null;
         defer if (err) |e| log.warn(src, "%s: %.*s", .{ e, c.to_int(line.len), line.ptr });
 
@@ -146,8 +144,7 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
         log.info(src, "%zu entries to %s", .{ count, path });
     }
 
-    var it = _map.iterator();
-    while (it.next()) |entry| {
+    for (_map.iterator()) |entry| {
         // "\3www\6google\3com" (without \0)
         const qname = entry.key_ptr.*;
         const is_china_domain = entry.value_ptr.*;

@@ -247,8 +247,7 @@ pub fn dump(event: enum { on_exit, on_manual }) void {
         log.info(src, "%zu entries to %s", .{ count, path });
     }
 
-    var it = _list.iterator();
-    while (it.next()) |node| {
+    for (_list.iterator()) |node| {
         const cache_msg = CacheMsg.from_node(node);
 
         const ttl = cache_msg.get_ttl();

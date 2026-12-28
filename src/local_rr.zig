@@ -81,8 +81,7 @@ pub fn read_hosts(path: []const u8) ?void {
     };
     defer _ = c.munmap(mem);
 
-    var line_it = std.mem.splitScalar(u8, mem, '\n');
-    while (line_it.next()) |raw_line| {
+    for (std.mem.splitScalar(u8, mem, '\n')) |raw_line| {
         // ignore comments
         const pos = std.mem.indexOfScalar(u8, raw_line, '#');
         const line = if (pos) |p| raw_line[0..p] else raw_line;
@@ -97,7 +96,7 @@ pub fn read_hosts(path: []const u8) ?void {
             return null;
         }
 
-        while (it.next()) |name|
+        for (&it) |name|
             add_ip(name, ip) orelse return null;
     }
 }

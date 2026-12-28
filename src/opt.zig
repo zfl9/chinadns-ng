@@ -224,8 +224,7 @@ fn opt_config(in_value: ?[]const u8) void {
         printf_exit(src, "failed to open file: '%.*s' (%m)", .{ c.to_int(filename.len), filename.ptr });
     defer _ = c.munmap(mem);
 
-    var line_it = std.mem.splitScalar(u8, mem, '\n');
-    while (line_it.next()) |line| {
+    for (std.mem.splitScalar(u8, mem, '\n')) |line| {
         const err: c.ConstStr = e: {
             // optname [optvalue]
             var it = std.mem.tokenizeAny(u8, line, " \t\r");
@@ -433,8 +432,7 @@ fn opt_no_ipv6(in_value: ?[]const u8) void {
 fn opt_filter_qtype(in_value: ?[]const u8) void {
     const value = in_value.?;
 
-    var it = std.mem.splitScalar(u8, value, ',');
-    while (it.next()) |str_qtype| {
+    for (std.mem.splitScalar(u8, value, ',')) |str_qtype| {
         const qtype = str2int.parse(u16, str_qtype, 10) orelse invalid_optvalue(@src(), value);
         _ = std.mem.indexOfScalar(u16, g.filter_qtypes, qtype) orelse {
             const new_n = g.filter_qtypes.len + 1;
@@ -522,10 +520,8 @@ fn opt_dns_rr_ip(in_value: ?[]const u8) void {
     const name_list = value[0..sep];
     const ip_list = value[sep + 1 ..];
 
-    var name_it = std.mem.splitScalar(u8, name_list, ',');
-    while (name_it.next()) |name| {
-        var ip_it = std.mem.splitScalar(u8, ip_list, ',');
-        while (ip_it.next()) |ip|
+    for (std.mem.splitScalar(u8, name_list, ',')) |name| {
+        for (std.mem.splitScalar(u8, ip_list, ',')) |ip|
             local_rr.add_ip(name, ip) orelse invalid_optvalue(src, value);
     }
 }

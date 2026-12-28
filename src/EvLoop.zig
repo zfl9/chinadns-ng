@@ -316,8 +316,7 @@ fn cache_change(self: *EvLoop, fdobj: *const Fd) void {
 }
 
 fn apply_change(self: *EvLoop) void {
-    var it = self.change_list.iterator();
-    while (it.next()) |v| {
+    for (self.change_list.iterator()) |v| {
         const fdobj = v.key_ptr.*;
         const state: Fd.State = v.value_ptr.*;
         const old_events = state.to_events();

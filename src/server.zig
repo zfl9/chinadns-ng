@@ -1021,8 +1021,7 @@ pub fn check_timeout(timer: *EvLoop.Timer) void {
     }
 
     // check query_list
-    var it = _query_list.list.iterator();
-    while (it.next()) |q_node| {
+    for (_query_list.list.iterator()) |q_node| {
         const q = Query.from_node(q_node);
         if (timer.check_deadline(q.get_deadline()))
             q.on_timeout()
