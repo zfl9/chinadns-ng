@@ -1,5 +1,4 @@
 const std = @import("std");
-const root = @import("root");
 const build_opts = @import("build_opts");
 const g = @import("g.zig");
 const c = @import("c.zig");
@@ -376,7 +375,8 @@ pub fn run(self: *EvLoop) void {
 
         // handling timeout events and get the next interval
         var timer: Timer = .{};
-        root.call_module_fn(.check_timeout, .{&timer});
+        // `this` refers to the current module.
+        @import("this").call_module_fn(.check_timeout, .{&timer});
 
         // empty the list before starting a new epoll_wait
         self.destroyed.clearRetainingCapacity();
