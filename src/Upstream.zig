@@ -747,8 +747,7 @@ const TCP = struct {
         const fd = net.new_tcp_conn_sock(self.upstream.addr.family()) orelse return;
         self.fdobj = EvLoop.Fd.new(fd);
 
-        const conn_res = zcall self.connect();
-        if (conn_res == null) return;
+        zcall self.connect() orelse return;
 
         self.flags.in_sender = true;
         _ = @spawn(g.allocator, reply_receiver, .{self}) catch unreachable;
@@ -762,8 +761,7 @@ const TCP = struct {
         while (true) {
             const pop_res = zcall self.pop_qmsg();
             const qmsg = pop_res orelse break;
-            const send_res = zcall self.send(qmsg);
-            if (send_res == null) return;
+            zcall self.send(qmsg) orelse return;
         }
     }
 
@@ -776,8 +774,7 @@ const TCP = struct {
         while (true) {
             // read the len
             var len: u16 = undefined;
-            const len_res = zcall self.recv(std.mem.asBytes(&len));
-            if (len_res == null) return;
+            zcall self.recv(std.mem.asBytes(&len)) orelse return;
 
             // check the len
             len = c.ntohs(len);
@@ -798,8 +795,7 @@ const TCP = struct {
 
             // read the msg
             rmsg.len = len;
-            const msg_res = zcall self.recv(rmsg.msg());
-            if (msg_res == null) return;
+            zcall self.recv(rmsg.msg()) orelse return;
 
             const prev_idle = self.is_idle();
 
@@ -843,8 +839,7 @@ const TCP = struct {
         // null means strerror(errno)
         const errmsg: ?c.ConstStr = e: {
             const fdobj = self.fdobj.?;
-            const conn_res = zcall g.evloop.connect(fdobj, &self.upstream.addr);
-            if (conn_res == null) break :e null;
+            zcall g.evloop.connect(fdobj, &self.upstream.addr) orelse break :e null;
 
             if (has_tls and self.upstream.proto == .tls) {
                 self.tls.new_ssl(fdobj.fd, self.upstream.host) orelse break :e "unable to create ssl object";
@@ -853,13 +848,11 @@ const TCP = struct {
                     var err: c_int = undefined;
                     c.SSL_connect(self.ssl(), &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_READ => {
-                            const wait_res = zcall g.evloop.wait_readable(fdobj);
-                            if (wait_res == null) return null;
+                            zcall g.evloop.wait_readable(fdobj) orelse return null;
                             continue;
                         },
                         c.WOLFSSL_ERROR_WANT_WRITE => {
-                            const wait_res = zcall g.evloop.wait_writable(fdobj);
-                            if (wait_res == null) return null;
+                            zcall g.evloop.wait_writable(fdobj) orelse return null;
                             continue;
                         },
                         else => {
@@ -899,8 +892,7 @@ const TCP = struct {
                         .iov_len = qmsg.len,
                     },
                 };
-                const write_res = zcall g.evloop.writev(fdobj, &iovec);
-                if (write_res == null) break :e null;
+                zcall g.evloop.writev(fdobj, &iovec) orelse break :e null;
             } else if (has_tls) {
                 // merge into one ssl record
                 var buf: [2 + c.DNS_QMSG_MAXSIZE]u8 align(2) = undefined;
@@ -912,8 +904,7 @@ const TCP = struct {
                     var err: c_int = undefined;
                     c.SSL_write(self.ssl(), data, &err) orelse switch (err) {
                         c.WOLFSSL_ERROR_WANT_WRITE => {
-                            const wait_res = zcall g.evloop.wait_writable(fdobj);
-                            if (wait_res == null) return null;
+                            zcall g.evloop.wait_writable(fdobj) orelse return null;
                             continue;
                         },
                         else => {
@@ -951,8 +942,7 @@ const TCP = struct {
                             return null;
                         },
                         c.WOLFSSL_ERROR_WANT_READ => {
-                            const wait_res = zcall g.evloop.wait_readable(fdobj);
-                            if (wait_res == null) return null;
+                            zcall g.evloop.wait_readable(fdobj) orelse return null;
                             continue;
                         },
                         else => {

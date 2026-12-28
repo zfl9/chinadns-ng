@@ -938,8 +938,7 @@ const TcpSender = struct {
             self.sending_time = g.evloop.time;
             self.sending_fdobj = task.fdobj;
 
-            const res = zcall g.evloop.write(task.fdobj, task.data.bytes);
-            if (res == null) on_error(task.fdobj);
+            zcall g.evloop.write(task.fdobj, task.data.bytes) orelse on_error(task.fdobj);
 
             if (logging)
                 log.warn(
